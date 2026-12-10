@@ -1,0 +1,176 @@
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::process::Command;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DriverStatus {
+    pub os: String,
+    pub driver_installed: bool,
+    pub device_present: bool,
+    pub needs_action: bool,
+    pub message: String,
+}
+
+pub struct DriverDetector;
+
+impl DriverDetector {
+    pub fn check_status() -> DriverStatus {
+        #[cfg(target_os = "windows")]
+        {
+            Self::check_windows()
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            Self::check_linux()
+        }
+
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        {
+            DriverStatus {
+                os: std::env::consts::OS.to_string(),
+                driver_installed: true,
+                device_present: false,
+                needs_action: false,
+                message: "Standard USB communication supported".to_string(),
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn check_windows() -> DriverStatus {
+        // 1. Check if device is present in Windows PnP device list
+        // Query via PowerShell Get-PnpDevice
+        let check_cmd = r#"
+            $dev = Get-PnpDevice -InstanceId "USB\VID_413C&PID_4500*" -ErrorAction SilentlyContinue
+            if ($null -eq $dev) {
+                $dev = Get-PnpDevice -InstanceId "USB\VID_413C&PID_4501*" -ErrorAction SilentlyContinue
+            }
+            if ($null -eq $dev) {
+                Write-Output "DEVICE_NOT_CONNECTED"
+            } else {
+                if ($dev.Status -eq "OK" -and $dev.Service -eq "WinUSB") {
+                    Write-Output "DRIVER_OK"
+                } else {
+                    Write-Output "DRIVER_MISSING"
+                }
+            }
+        "#;
+
+        if let Ok(output) = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", check_cmd])
+            .output()
+        {
+            let res = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            match res.as_str() {
+                "DRIVER_OK" => {
+                    return DriverStatus {
+                        os: "windows".to_string(),
+                        driver_installed: true,
+                        device_present: true,
+                        needs_action: false,
+                        message: "Dell DJ WinUSB driver is active and ready".to_string(),
+                    };
+                }
+                "DRIVER_MISSING" => {
+                    return DriverStatus {
+                        os: "windows".to_string(),
+                        driver_installed: false,
+                        device_present: true,
+                        needs_action: true,
+                        message: "Dell DJ is plugged in, but Windows needs the USB driver".to_string(),
+                    };
+                }
+                _ => {}
+            }
+        }
+
+        // Check if driver is already staged in Windows Driver Store (even if device not plugged in yet)
+        let is_staged = if let Ok(output) = Command::new("pnputil").arg("/enum-drivers").output() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            stdout.contains("dell_dj_winusb.inf") || stdout.contains("Dell Digital Jukebox")
+        } else {
+            false
+        };
+
+        if is_staged {
+            DriverStatus {
+                os: "windows".to_string(),
+                driver_installed: true,
+                device_present: false,
+                needs_action: false,
+                message: "Driver is pre-installed. Plug in your Dell DJ anytime.".to_string(),
+            }
+        } else {
+            DriverStatus {
+                os: "windows".to_string(),
+                driver_installed: false,
+                device_present: false,
+                needs_action: false,
+                message: "Waiting for Dell DJ connection".to_string(),
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn check_linux() -> DriverStatus {
+        let rule_exists = Path::new("/etc/udev/rules.d/60-dell-dj.rules").exists();
+        let libnjb_exists = Command::new("which")
+            .arg("njb-ping")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+
+        let driver_installed = rule_exists && libnjb_exists;
+
+        DriverStatus {
+            os: "linux".to_string(),
+            driver_installed,
+            device_present: crate::protocol::dell_dj::DjManager::is_hardware_connected(),
+            needs_action: !driver_installed,
+            message: if driver_installed {
+                "Linux USB permissions and tools are configured".to_string()
+            } else if !libnjb_exists {
+                "libnjb-tools not installed yet".to_string()
+            } else {
+                "Udev USB rule not configured yet".to_string()
+            },
+        }
+    }
+
+    pub fn install_driver() -> Result<String, String> {
+        #[cfg(target_os = "windows")]
+        {
+            // Execute pnputil /add-driver with elevation via PowerShell Start-Process
+            let inf_path = Path::new("drivers").join("dell_dj_winusb.inf");
+            let abs_path = std::fs::canonicalize(&inf_path)
+                .map_err(|e| format!("INF file not found: {}", e))?;
+
+            let script = format!(
+                "Start-Process pnputil -ArgumentList '/add-driver \"{}\" /install' -Verb RunAs -Wait",
+                abs_path.display()
+            );
+
+            let status = Command::new("powershell")
+                .args(["-NoProfile", "-Command", &script])
+                .status()
+                .map_err(|e| format!("Failed to launch driver installer: {}", e))?;
+
+            if status.success() {
+                Ok("Windows WinUSB driver installed successfully!".to_string())
+            } else {
+                Err("Driver installation was cancelled or failed".to_string())
+            }
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            Ok("On Linux, udev rules and libnjb-tools require sudo privileges in terminal.".to_string())
+        }
+
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        {
+            Ok("No driver installation required on this platform.".to_string())
+        }
+    }
+}

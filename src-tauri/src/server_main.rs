@@ -3,6 +3,7 @@ mod protocol;
 
 use models::Track;
 use protocol::dell_dj::DjManager;
+use protocol::driver_detector::DriverDetector;
 use protocol::simulator::SIMULATOR;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -276,6 +277,20 @@ fn main() {
                         let _ = request.respond(json_response(&state));
                     } else {
                         let _ = request.respond(text_response("Invalid LCD control payload", 400));
+                    }
+                }
+                ("GET", ["driver", "status"]) => {
+                    let status = DriverDetector::check_status();
+                    let _ = request.respond(json_response(&status));
+                }
+                ("POST", ["driver", "install"]) => {
+                    match DriverDetector::install_driver() {
+                        Ok(msg) => {
+                            let _ = request.respond(json_response(&serde_json::json!({"success": true, "message": msg})));
+                        }
+                        Err(err) => {
+                            let _ = request.respond(text_response(&err, 500));
+                        }
                     }
                 }
                 ("GET", ["udev"]) => {

@@ -33,6 +33,21 @@
         </div>
       </header>
 
+      <!-- Smart Driver Alert Banner (Shown ONLY when driver action is needed) -->
+      <div class="driver-alert-banner" id="driver-alert-banner" style="display: none;">
+        <div class="alert-content">
+          <span class="alert-icon">⚡</span>
+          <div class="alert-text">
+            <strong id="driver-alert-title">Driver Action Needed</strong>
+            <span id="driver-alert-msg">Windows requires the USB driver to talk to your Dell DJ.</span>
+          </div>
+        </div>
+        <div class="alert-actions">
+          <button class="btn btn-primary btn-sm" id="btn-install-driver-banner">Install Driver (1-Click)</button>
+          <button class="btn btn-secondary btn-xs" id="btn-dismiss-alert">Dismiss</button>
+        </div>
+      </div>
+
       <!-- Main Two-Column Layout -->
       <main class="app-main">
         <!-- LEFT: Simulated Dell DJ Hardware -->
@@ -354,16 +369,17 @@ sudo udevadm control --reload-rules && sudo udevadm trigger</pre>
             </div>
 
             <div class="guide-section">
-              <h4>2. Windows 10 & 11 - Modern WinUSB Driver</h4>
-              <p>Because official 2003 drivers are 32-bit only, modern Windows requires installing the generic WinUSB driver:</p>
-              <ol class="guide-list">
-                <li>Plug your Dell DJ into your PC with the mini-USB cable.</li>
-                <li>Download and open the free tool <a href="https://zadig.akeo.ie/" target="_blank" rel="noreferrer">Zadig (zadig.akeo.ie)</a>.</li>
-                <li>Click <strong>Options &gt; List All Devices</strong>.</li>
-                <li>Select <strong>Dell Digital Jukebox</strong> (or device with ID <code>413C 4500</code>) in the dropdown.</li>
-                <li>Select <strong>WinUSB</strong> as the target driver and click <strong>Replace Driver</strong>.</li>
-                <li>Launch this manager—it will instantly detect and communicate with your DJ!</li>
-              </ol>
+              <h4>2. Windows 10 & 11 - Automated WinUSB Driver</h4>
+              <p>Windows 10/11 uses the built-in Microsoft WinUSB driver for the Dell DJ. This application includes the driver configuration file (<code>drivers/dell_dj_winusb.inf</code>) and can install it automatically:</p>
+              <div style="margin: 12px 0;">
+                <button class="btn btn-primary btn-sm" id="btn-modal-install-driver">
+                  Install Windows Driver (1-Click)
+                </button>
+              </div>
+              <p style="margin-top: 10px;">Or install manually via Administrator Command Prompt:</p>
+              <div class="code-box">
+                <pre>pnputil /add-driver drivers\dell_dj_winusb.inf /install</pre>
+              </div>
             </div>
           </div>
         </div>

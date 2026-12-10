@@ -1,5 +1,6 @@
 use crate::models::{DeviceStatus, LcdDisplayState, Playlist, Track};
 use crate::protocol::dell_dj::DjManager;
+use crate::protocol::driver_detector::{DriverDetector, DriverStatus};
 use id3::{Tag, TagLike};
 use std::path::Path;
 use walkdir::WalkDir;
@@ -138,6 +139,16 @@ pub fn scan_local_folder(folder_path: String) -> Result<Vec<Track>, String> {
     }
 
     Ok(tracks)
+}
+
+#[tauri::command]
+pub fn check_driver_status() -> DriverStatus {
+    DriverDetector::check_status()
+}
+
+#[tauri::command]
+pub fn install_system_driver() -> Result<String, String> {
+    DriverDetector::install_driver()
 }
 
 #[tauri::command]

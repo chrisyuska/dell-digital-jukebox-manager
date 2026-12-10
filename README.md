@@ -40,7 +40,27 @@ Then open **[http://localhost:5174](http://localhost:5174)** in your web browser
 
 ## Connecting Your Dell DJ Hardware
 
-### 1. Ubuntu / Linux Setup
+### Automated Driver Detection & 1-Click Install
+
+The manager automatically detects whether the required USB driver is active:
+- **If the driver is already installed**: The app remains silent and green—no alerts or prompts are shown.
+- **If the driver is missing**: A banner appears with a **1-Click "Install Driver"** button.
+
+---
+
+### 1. Windows 10 & 11 Setup
+
+Original Windows XP drivers from 2003 are 32-bit only. Modern Windows communicates with the Dell DJ via Microsoft's built-in **WinUSB** driver:
+
+- **Automatic (In-App)**: The app detects the device and installs the included `drivers/dell_dj_winusb.inf` with one click. No third-party downloads are required.
+- **Manual (Command Prompt)**: Run in an Administrator Command Prompt:
+  ```cmd
+  pnputil /add-driver drivers\dell_dj_winusb.inf /install
+  ```
+
+---
+
+### 2. Ubuntu / Linux Setup
 
 The 1st-generation Dell DJ speaks Creative's proprietary PDE protocol over USB (Vendor ID `0x413c`, Product ID `0x4500`).
 
@@ -59,19 +79,6 @@ To allow user-space access without needing `sudo`:
    ```
 
 3. Connect your Dell DJ with the mini-USB cable. The manager will detect it automatically!
-
----
-
-### 2. Windows 10 & 11 Setup
-
-Original Windows XP drivers from 2003 are 32-bit only and will not install on 64-bit Windows. However, modern Windows can communicate directly via **WinUSB**:
-
-1. Connect the Dell DJ to your Windows PC using the mini-USB cable.
-2. Download and run [Zadig](https://zadig.akeo.ie/) (free, open source).
-3. In Zadig, select **Options** → **List All Devices**.
-4. In the dropdown, choose **Dell Digital Jukebox** (USB ID `413C 4500`).
-5. Set the driver to **WinUSB** and click **Replace Driver**.
-6. Launch the Dell DJ Manager—it will now have full access to communicate with the hardware over USB!
 
 ---
 

@@ -50,6 +50,14 @@ interface LcdDisplayState {
   menu_items: string[];
 }
 
+interface DriverStatus {
+  os: string;
+  driver_installed: boolean;
+  device_present: boolean;
+  needs_action: boolean;
+  message: string;
+}
+
 // Unified Bridge: Uses window.__TAURI__ if running inside Tauri window,
 // otherwise transparently falls back to our Rust backend HTTP REST API!
 class BackendBridge {
@@ -156,6 +164,23 @@ class BackendBridge {
     const res = await fetch('/api/udev');
     return res.text();
   }
+
+  async checkDriverStatus(): Promise<DriverStatus> {
+    if (this.isTauri) {
+      return (window as any).__TAURI__.core.invoke('check_driver_status', {});
+    }
+    const res = await fetch('/api/driver/status');
+    return res.json();
+  }
+
+  async installDriver(): Promise<string> {
+    if (this.isTauri) {
+      return (window as any).__TAURI__.core.invoke('install_system_driver', {});
+    }
+    const res = await fetch('/api/driver/install', { method: 'POST' });
+    const data = await res.json();
+    return data.message || 'Driver install command executed';
+  }
 }
 
 const bridge = new BackendBridge();
@@ -184,6 +209,7 @@ function formatBytes(bytes: number): string {
 async function init() {
   setupEventListeners();
   await refreshDeviceStatus();
+  await refreshDriverStatus();
   await refreshTracks();
   await refreshPlaylists();
   await refreshLcd();
@@ -193,6 +219,38 @@ async function init() {
 
   // Periodic device status poll
   setInterval(refreshDeviceStatus, 5000);
+  setInterval(refreshDriverStatus, 10000);
+}
+
+async function refreshDriverStatus() {
+  try {
+    const driver = await bridge.checkDriverStatus();
+    const banner = document.getElementById('driver-alert-banner');
+    const titleEl = document.getElementById('driver-alert-title');
+    const msgEl = document.getElementById('driver-alert-msg');
+    const btnInstall = document.getElementById('btn-install-driver-banner');
+
+    if (banner && driver.needs_action) {
+      banner.style.display = 'flex';
+      if (titleEl) {
+        titleEl.textContent = driver.os === 'windows' ? 'Windows WinUSB Driver Required' : 'Linux Setup Required';
+      }
+      if (msgEl) {
+        msgEl.textContent = driver.message;
+      }
+      if (btnInstall) {
+        if (driver.os === 'linux') {
+          btnInstall.textContent = 'View Terminal Setup';
+        } else {
+          btnInstall.textContent = 'Install Driver (1-Click)';
+        }
+      }
+    } else if (banner && !driver.needs_action) {
+      banner.style.display = 'none';
+    }
+  } catch (err) {
+    console.debug('Driver status query skipped:', err);
+  }
 }
 
 // Refresh Data Functions
@@ -563,6 +621,46 @@ function setupEventListeners() {
   document.getElementById('barrel-down')?.addEventListener('click', async () => {
     currentLcdState = await bridge.controlLcd('scroll_down');
     renderLcd(currentLcdState);
+  });
+
+  // Dismiss Alert Banner
+  document.getElementById('btn-dismiss-alert')?.addEventListener('click', () => {
+    const banner = document.getElementById('driver-alert-banner');
+    if (banner) banner.style.display = 'none';
+  });
+
+  // 1-Click Install Driver in Banner and Modal
+  const handleDriverInstall = async (btn: HTMLButtonElement | null) => {
+    if (btn && btn.textContent?.includes('Terminal')) {
+      const modal = document.getElementById('setup-modal');
+      if (modal) modal.style.display = 'flex';
+      return;
+    }
+
+    try {
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Installing...';
+      }
+      const msg = await bridge.installDriver();
+      alert(msg);
+      await refreshDriverStatus();
+    } catch (err) {
+      alert(`Driver installation error: ${err}`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Install Driver (1-Click)';
+      }
+    }
+  };
+
+  document.getElementById('btn-install-driver-banner')?.addEventListener('click', () => {
+    handleDriverInstall(document.getElementById('btn-install-driver-banner') as HTMLButtonElement);
+  });
+
+  document.getElementById('btn-modal-install-driver')?.addEventListener('click', () => {
+    handleDriverInstall(document.getElementById('btn-modal-install-driver') as HTMLButtonElement);
   });
 
   // Owner Name Editor
