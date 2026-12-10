@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dell Digital Jukebox Manager</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700&family=VT323&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Top Global Bar -->
+      <header class="app-header">
+        <div class="brand">
+          <div class="dell-logo">DELL</div>
+          <div class="brand-text">
+            <h1>Digital Jukebox Manager</h1>
+            <span class="gen-badge">1st Generation (2003)</span>
+          </div>
+        </div>
+
+        <div class="header-status">
+          <div class="connection-pill" id="conn-pill">
+            <span class="pill-dot"></span>
+            <span id="conn-text">Checking device...</span>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="btn-show-setup">
+            <span class="icon">⚙</span> USB Setup Guide
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Two-Column Layout -->
+      <main class="app-main">
+        <!-- LEFT: Simulated Dell DJ Hardware -->
+        <aside class="hardware-col">
+          <div class="dj-hardware-chassis">
+            <div class="dj-chassis-top">
+              <span class="dell-emboss">DELL</span>
+              <div class="mic-hole" title="Built-in Microphone"></div>
+            </div>
+
+            <!-- Authentic 160x104 Blue EL-Backlit LCD -->
+            <div class="lcd-housing">
+              <div class="lcd-screen" id="lcd-screen">
+                <!-- LCD Header -->
+                <div class="lcd-header">
+                  <div class="lcd-brand">DELL DJ</div>
+                  <div class="lcd-mode" id="lcd-mode-label">NOW PLAYING</div>
+                  <div class="lcd-battery" id="lcd-battery" title="Battery: 92%">
+                    <div class="bat-body">
+                      <span class="bat-seg filled"></span>
+                      <span class="bat-seg filled"></span>
+                      <span class="bat-seg filled"></span>
+                      <span class="bat-seg filled"></span>
+                    </div>
+                    <div class="bat-tip"></div>
+                  </div>
+                </div>
+
+                <!-- LCD Content: Now Playing View -->
+                <div class="lcd-body lcd-view-active" id="lcd-view-playing">
+                  <div class="lcd-track-num" id="lcd-track-num">TRACK 01/04</div>
+                  <div class="lcd-marquee-wrapper">
+                    <div class="lcd-song-title" id="lcd-title">Seven Nation Army</div>
+                  </div>
+                  <div class="lcd-artist-name" id="lcd-artist">The White Stripes</div>
+                  <div class="lcd-album-info" id="lcd-album">Elephant (2003)</div>
+
+                  <!-- LCD EQ & Progress -->
+                  <div class="lcd-eq-bars" id="lcd-eq-bars">
+                    <span class="eq-col h-3"></span>
+                    <span class="eq-col h-5"></span>
+                    <span class="eq-col h-2"></span>
+                    <span class="eq-col h-4"></span>
+                    <span class="eq-col h-6"></span>
+                    <span class="eq-col h-3"></span>
+                    <span class="eq-col h-5"></span>
+                    <span class="eq-col h-4"></span>
+                  </div>
+
+                  <div class="lcd-progress-wrapper">
+                    <div class="lcd-time" id="lcd-time-elapsed">01:14</div>
+                    <div class="lcd-progress-bar">
+                      <div class="lcd-progress-fill" id="lcd-progress-fill" style="width: 35%;"></div>
+                    </div>
+                    <div class="lcd-time" id="lcd-time-total">03:52</div>
+                  </div>
+                </div>
+
+                <!-- LCD Content: Menu View -->
+                <div class="lcd-body lcd-view-hidden" id="lcd-view-menu">
+                  <div class="lcd-menu-header">MUSIC LIBRARY</div>
+                  <ul class="lcd-menu-list" id="lcd-menu-list">
+                    <li class="selected">&gt; Playlists</li>
+                    <li>Albums</li>
+                    <li>Artists</li>
+                    <li>Genres</li>
+                    <li>All Tracks</li>
+                    <li>Settings</li>
+                  </ul>
+                </div>
+
+                <!-- LCD Content: Transferring / USB View -->
+                <div class="lcd-body lcd-view-hidden" id="lcd-view-sync">
+                  <div class="lcd-usb-icon">⇋ USB ACTIVE ⇋</div>
+                  <div class="lcd-sync-title">SYNCING TRACKS</div>
+                  <div class="lcd-sync-spinner" id="lcd-sync-spinner">|||||||||||||||</div>
+                  <div class="lcd-sync-sub" id="lcd-sync-sub">Do not disconnect...</div>
+                </div>
+
+                <!-- LCD Footer -->
+                <div class="lcd-footer">
+                  <span id="lcd-status-icon">▶ PLAY</span>
+                  <span id="lcd-codec-label">192 KBPS MP3</span>
+                  <span id="lcd-volume-label">VOL 18</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tactile Dell DJ Physical Controls -->
+            <div class="controls-deck">
+              <!-- Top Row: Back, Home -->
+              <div class="btn-row top-row">
+                <button class="dj-btn dj-btn-round" id="hw-btn-back" title="Back">
+                  <span>BACK</span>
+                </button>
+                <div class="dj-model-badge">DJ 20</div>
+                <button class="dj-btn dj-btn-round" id="hw-btn-home" title="Home Menu">
+                  <span>HOME</span>
+                </button>
+              </div>
+
+              <!-- Center: The Famous Dell DJ Cylindrical Roller Barrel -->
+              <div class="barrel-roller-section">
+                <div class="barrel-guide">
+                  <button class="barrel-arrow-btn" id="barrel-up" title="Scroll Up">▲</button>
+                  <div class="barrel-roller" id="barrel-roller" title="Scroll Barrel: Wheel up/down or Click to Select">
+                    <div class="roller-ridges">
+                      <span></span><span></span><span></span><span></span><span></span>
+                    </div>
+                  </div>
+                  <button class="barrel-arrow-btn" id="barrel-down" title="Scroll Down">▼</button>
+                </div>
+                <div class="barrel-label">SCROLL / SELECT</div>
+              </div>
+
+              <!-- Bottom Row: Prev, Play/Pause, Next -->
+              <div class="btn-row bottom-row">
+                <button class="dj-btn dj-btn-media" id="hw-btn-prev" title="Previous Track">
+                  <span>|◀◀</span>
+                </button>
+                <button class="dj-btn dj-btn-media dj-btn-play" id="hw-btn-play" title="Play / Pause">
+                  <span id="hw-play-label">▶/❚❚</span>
+                </button>
+                <button class="dj-btn dj-btn-media" id="hw-btn-next" title="Next Track">
+                  <span>▶▶|</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Chassis Bottom -->
+            <div class="dj-chassis-bottom">
+              <span class="chassis-connector-label">MINI-USB 2.0</span>
+            </div>
+          </div>
+
+          <!-- Quick Actions on Hardware -->
+          <div class="hardware-info-card">
+            <div class="info-row">
+              <span class="info-label">Owner String:</span>
+              <div class="owner-edit-wrap">
+                <input type="text" id="input-owner-name" value="Yuska's DJ" class="input-sm" />
+                <button class="btn btn-secondary btn-xs" id="btn-save-owner">Save</button>
+              </div>
+            </div>
+            <div class="info-row">
+              <span class="info-label">Firmware:</span>
+              <span class="info-val" id="val-firmware">v1.10.05</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">Protocol:</span>
+              <span class="info-val" id="val-protocol">Creative PDE (0x413c:0x4500)</span>
+            </div>
+          </div>
+        </aside>
+
+        <!-- RIGHT: Modern Music & Storage Management -->
+        <section class="manager-col">
+          <!-- Storage Bar Card -->
+          <div class="card storage-card">
+            <div class="card-header">
+              <div class="storage-title-wrap">
+                <h3>Storage Overview</h3>
+                <span class="storage-fraction" id="storage-fraction">14.2 GB Free of 18.6 GB (20 GB HDD)</span>
+              </div>
+              <div class="storage-percent" id="storage-percent">24% Used</div>
+            </div>
+            <div class="progress-bar-storage">
+              <div class="bar-audio" id="bar-audio" style="width: 19%;" title="Audio Tracks: 3.5 GB"></div>
+              <div class="bar-system" id="bar-system" style="width: 5%;" title="Dell System & DB: 0.35 GB"></div>
+            </div>
+            <div class="storage-legend">
+              <span class="legend-item"><span class="legend-color legend-audio"></span> Music Tracks</span>
+              <span class="legend-item"><span class="legend-color legend-system"></span> System / DB</span>
+              <span class="legend-item"><span class="legend-color legend-free"></span> Free Space</span>
+            </div>
+          </div>
+
+          <!-- Tabs: Music Library, Playlists, Transfer, Sync -->
+          <div class="tabs-container">
+            <nav class="tabs-nav">
+              <button class="tab-btn active" data-tab="tab-tracks">Tracks (<span id="tab-tracks-count">4</span>)</button>
+              <button class="tab-btn" data-tab="tab-playlists">Playlists (<span id="tab-playlists-count">1</span>)</button>
+              <button class="tab-btn" data-tab="tab-upload">Add / Transfer Music</button>
+              <button class="tab-btn" data-tab="tab-sync">Folder Auto-Sync</button>
+            </nav>
+
+            <div class="tab-content active" id="tab-tracks">
+              <!-- Track Filter & Actions -->
+              <div class="table-toolbar">
+                <div class="search-box">
+                  <span class="search-icon">🔍</span>
+                  <input type="text" id="track-search-input" placeholder="Search by title, artist, or album..." />
+                </div>
+                <div class="table-actions">
+                  <button class="btn btn-primary btn-sm" id="btn-quick-add">
+                    + Add Tracks
+                  </button>
+                </div>
+              </div>
+
+              <!-- Track Table -->
+              <div class="table-wrapper">
+                <table class="tracks-table">
+                  <thead>
+                    <tr>
+                      <th class="col-num">#</th>
+                      <th class="col-title">Title</th>
+                      <th class="col-artist">Artist</th>
+                      <th class="col-album">Album</th>
+                      <th class="col-year">Year</th>
+                      <th class="col-len">Time</th>
+                      <th class="col-bitrate">Bitrate</th>
+                      <th class="col-actions">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tracks-table-body">
+                    <!-- Populated dynamically via JS -->
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Tab: Playlists -->
+            <div class="tab-content" id="tab-playlists">
+              <div class="playlist-manager">
+                <div class="playlist-header">
+                  <h3>On-Device Playlists</h3>
+                  <button class="btn btn-primary btn-sm" id="btn-new-playlist">+ New Playlist</button>
+                </div>
+                <div class="playlists-grid" id="playlists-grid">
+                  <!-- Populated dynamically -->
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab: Add / Transfer Music -->
+            <div class="tab-content" id="tab-upload">
+              <div class="upload-zone" id="drop-zone">
+                <div class="drop-icon">🎵</div>
+                <h4>Drag & Drop Audio Files Here</h4>
+                <p>Supports MP3, WMA, and WAV files. ID3 tags are extracted automatically.</p>
+                <div class="upload-actions">
+                  <label class="btn btn-primary">
+                    Browse Audio Files
+                    <input type="file" id="file-picker" multiple accept=".mp3,.wma,.wav" style="display:none;" />
+                  </label>
+                </div>
+              </div>
+
+              <!-- Pending upload list -->
+              <div class="pending-uploads-wrap" id="pending-wrap" style="display: none;">
+                <h4>Ready to Transfer</h4>
+                <div class="pending-list" id="pending-list"></div>
+                <div class="pending-footer">
+                  <button class="btn btn-secondary" id="btn-cancel-pending">Cancel</button>
+                  <button class="btn btn-success" id="btn-start-transfer">Transfer to Dell DJ</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab: Folder Auto-Sync -->
+            <div class="tab-content" id="tab-sync">
+              <div class="sync-panel">
+                <div class="card sync-config-card">
+                  <h4>Music Library Synchronization</h4>
+                  <p>Point to your local music directory on your PC. The manager compares your collection with the tracks already on your Dell DJ and transfers any missing songs.</p>
+                  
+                  <div class="sync-folder-picker">
+                    <input type="text" id="sync-folder-input" placeholder="/home/yuska/Music or C:\Users\Music" class="input-lg" />
+                    <button class="btn btn-secondary" id="btn-scan-folder">Scan Directory</button>
+                  </div>
+                </div>
+
+                <div class="sync-results" id="sync-results" style="display: none;">
+                  <h4>Scan Summary</h4>
+                  <div class="sync-stats-grid">
+                    <div class="stat-box">
+                      <span class="stat-number" id="sync-stat-found">0</span>
+                      <span class="stat-label">Files Found</span>
+                    </div>
+                    <div class="stat-box">
+                      <span class="stat-number" id="sync-stat-new">0</span>
+                      <span class="stat-label">New to Add</span>
+                    </div>
+                    <div class="stat-box">
+                      <span class="stat-number" id="sync-stat-size">0 MB</span>
+                      <span class="stat-label">Total Size</span>
+                    </div>
+                  </div>
+                  <button class="btn btn-primary btn-lg" id="btn-execute-sync">Start Sync Transfer</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- USB Setup Guide Modal -->
+      <div class="modal-backdrop" id="setup-modal" style="display: none;">
+        <div class="modal-card">
+          <div class="modal-header">
+            <h3>Dell Digital Jukebox USB Setup (Linux & Windows)</h3>
+            <button class="modal-close" id="btn-close-modal">&times;</button>
+          </div>
+          <div class="modal-body">
+            <div class="guide-section">
+              <h4>1. Linux (Ubuntu) - Non-Root USB Access</h4>
+              <p>To let this application communicate with your Dell DJ without needing <code>sudo</code>, install <code>libnjb-tools</code> and set up the udev rule:</p>
+              <div class="code-box">
+                <pre id="udev-code-block"># Install libnjb tools
+sudo apt update && sudo apt install -y libnjb-tools
+
+# Place rule in /etc/udev/rules.d/60-dell-dj.rules
+echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="413c", ATTR{idProduct}=="4500", MODE="0666", GROUP="plugdev"' | sudo tee /etc/udev/rules.d/60-dell-dj.rules
+echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="413c", ATTR{idProduct}=="4501", MODE="0666", GROUP="plugdev"' | sudo tee -a /etc/udev/rules.d/60-dell-dj.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger</pre>
+                <button class="btn btn-secondary btn-xs btn-copy" id="btn-copy-udev">Copy Command</button>
+              </div>
+            </div>
+
+            <div class="guide-section">
+              <h4>2. Windows 10 & 11 - Modern WinUSB Driver</h4>
+              <p>Because official 2003 drivers are 32-bit only, modern Windows requires installing the generic WinUSB driver:</p>
+              <ol class="guide-list">
+                <li>Plug your Dell DJ into your PC with the mini-USB cable.</li>
+                <li>Download and open the free tool <a href="https://zadig.akeo.ie/" target="_blank" rel="noreferrer">Zadig (zadig.akeo.ie)</a>.</li>
+                <li>Click <strong>Options &gt; List All Devices</strong>.</li>
+                <li>Select <strong>Dell Digital Jukebox</strong> (or device with ID <code>413C 4500</code>) in the dropdown.</li>
+                <li>Select <strong>WinUSB</strong> as the target driver and click <strong>Replace Driver</strong>.</li>
+                <li>Launch this manager—it will instantly detect and communicate with your DJ!</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

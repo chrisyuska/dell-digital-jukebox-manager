@@ -1,0 +1,58 @@
+# Rust
+target/
+src-tauri/target/
+**/*.rs.bk
+Cargo.lock.backup
+
+# Debug, Crash & Symbol Files
+*.pdb
+*.dSYM/
+*.dwp
+core
+core.*
+vgcore.*
+*.dmp
+*.dump
+*.stackdump
+debug.log
+*.log
+logs/
+*.map
+gdb.history
+perf.data*
+
+# Node & Frontend
+node_modules/
+dist/
+dist-ssr/
+.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Tauri
+src-tauri/gen/
+src-tauri/icons/icon.ico
+src-tauri/icons/icon.icns
+
+# Environment & local settings
+.env
+.env.local
+.env.*.local
+*.local
+
+# Editor & OS files
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.DS_Store
+Thumbs.db

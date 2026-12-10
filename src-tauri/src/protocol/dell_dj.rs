@@ -1,0 +1,400 @@
+use crate::models::{DeviceStatus, LcdDisplayState, Playlist, Track};
+use crate::protocol::simulator::SIMULATOR;
+use id3::{Tag, TagLike};
+use std::path::Path;
+use std::process::Command;
+
+pub const DELL_VENDOR_ID: u16 = 0x413c;
+pub const DELL_DJ_1ST_GEN_PID: u16 = 0x4500;
+pub const DELL_POCKET_DJ_PID: u16 = 0x4501;
+
+pub const CREATIVE_VENDOR_ID: u16 = 0x041e;
+pub const CREATIVE_ZEN_XTRA_PID: u16 = 0x4111;
+
+pub struct DjManager;
+
+impl DjManager {
+    /// Checks whether physical Dell DJ hardware is connected via USB
+    pub fn is_hardware_connected() -> bool {
+        #[cfg(feature = "hardware-usb")]
+        {
+            if let Ok(devices) = rusb::devices() {
+                for device in devices.iter() {
+                    if let Ok(desc) = device.device_descriptor() {
+                        let vid = desc.vendor_id();
+                        let pid = desc.product_id();
+                        if (vid == DELL_VENDOR_ID && (pid == DELL_DJ_1ST_GEN_PID || pid == DELL_POCKET_DJ_PID))
+                            || (vid == CREATIVE_VENDOR_ID && pid == CREATIVE_ZEN_XTRA_PID)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Secondary check via lsusb command on Linux
+        if let Ok(output) = Command::new("lsusb").output() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            if stdout.contains("413c:4500") || stdout.contains("413c:4501") || stdout.contains("Dell Computer") {
+                return true;
+            }
+        }
+
+        false
+    }
+
+    /// Checks if host has `libnjb-tools` installed
+    pub fn has_system_libnjb() -> bool {
+        Command::new("which")
+            .arg("njb-ping")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+
+    /// Get current device status (either physical hardware or simulated)
+    pub fn get_status(force_simulation: bool) -> DeviceStatus {
+        let hardware_connected = Self::is_hardware_connected();
+
+        if hardware_connected && !force_simulation {
+            // Physical hardware path
+            let mut status = DeviceStatus {
+                connected: true,
+                model_name: "Dell Digital Jukebox (Hardware Connected)".to_string(),
+                owner_name: "Dell DJ User".to_string(),
+                firmware_version: "v1.10.x".to_string(),
+                battery_percent: 100,
+                is_charging: true,
+                total_space_mb: 19_073,
+                free_space_mb: 15_000,
+                tracks_count: 0,
+                playlists_count: 0,
+                is_simulated: false,
+                connection_mode: "Hardware (USB PDE Protocol)".to_string(),
+            };
+
+            // If libnjb-tools is installed, query njb-ping & njb-owner
+            if let Ok(owner_out) = Command::new("njb-owner").output() {
+                if owner_out.status.success() {
+                    let out_str = String::from_utf8_lossy(&owner_out.stdout);
+                    if let Some(line) = out_str.lines().find(|l| l.contains("Owner:")) {
+                        status.owner_name = line.replace("Owner:", "").trim().to_string();
+                    }
+                }
+            }
+
+            status
+        } else {
+            // Simulator path
+            let sim = SIMULATOR.lock().unwrap();
+            sim.status.clone()
+        }
+    }
+
+    /// List all tracks on the device
+    pub fn list_tracks(force_simulation: bool) -> Vec<Track> {
+        let hardware_connected = Self::is_hardware_connected();
+
+        if hardware_connected && !force_simulation && Self::has_system_libnjb() {
+            let mut tracks = Vec::new();
+            if let Ok(output) = Command::new("njb-tracks").output() {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                // Parse njb-tracks output format
+                // Typical format: ID: 123 | Title: ... | Artist: ...
+                for line in stdout.lines() {
+                    if let Some(parsed) = Self::parse_njb_track_line(line) {
+                        tracks.push(parsed);
+                    }
+                }
+            }
+            if !tracks.is_empty() {
+                return tracks;
+            }
+        }
+
+        // Fallback or simulated
+        let sim = SIMULATOR.lock().unwrap();
+        sim.tracks.clone()
+    }
+
+    /// Upload an audio track from the local computer to the Dell DJ
+    pub fn upload_track(file_path: &str, force_simulation: bool) -> Result<Track, String> {
+        let path = Path::new(file_path);
+        if !path.exists() {
+            return Err(format!("File does not exist: {}", file_path));
+        }
+
+        let filename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("track.mp3")
+            .to_string();
+
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+
+        let codec = match ext.as_str() {
+            "mp3" => "MP3",
+            "wma" => "WMA",
+            "wav" => "WAV",
+            _ => "MP3",
+        };
+
+        // Extract metadata using ID3 tag reader
+        let mut title = filename.trim_end_matches(&format!(".{}", ext)).to_string();
+        let mut artist = "Unknown Artist".to_string();
+        let mut album = "Unknown Album".to_string();
+        let mut genre = "Unknown Genre".to_string();
+        let mut year = 2004;
+        let mut track_nr = 1;
+        let mut length_sec = 210;
+        let bitrate_kbps = 192;
+
+        if let Ok(tag) = Tag::read_from_path(path) {
+            if let Some(t) = tag.title() {
+                title = t.to_string();
+            }
+            if let Some(a) = tag.artist() {
+                artist = a.to_string();
+            }
+            if let Some(al) = tag.album() {
+                album = al.to_string();
+            }
+            if let Some(g) = tag.genre() {
+                genre = g.to_string();
+            }
+            if let Some(y) = tag.year() {
+                year = y as u16;
+            }
+            if let Some(tr) = tag.track() {
+                track_nr = tr as u16;
+            }
+            if let Some(dur) = tag.duration() {
+                length_sec = dur / 1000;
+            }
+        }
+
+        let metadata = std::fs::metadata(path).map_err(|e| e.to_string())?;
+        let filesize_bytes = metadata.len();
+
+        let hardware_connected = Self::is_hardware_connected();
+
+        if hardware_connected && !force_simulation && Self::has_system_libnjb() {
+            // Run njb-sendtr:
+            // njb-sendtr -t "Title" -a "Artist" -l "Album" -g "Genre" -y "Year" -n "TrackNr" filepath
+            let status = Command::new("njb-sendtr")
+                .arg("-t")
+                .arg(&title)
+                .arg("-a")
+                .arg(&artist)
+                .arg("-l")
+                .arg(&album)
+                .arg("-g")
+                .arg(&genre)
+                .arg("-y")
+                .arg(year.to_string())
+                .arg("-n")
+                .arg(track_nr.to_string())
+                .arg(file_path)
+                .status()
+                .map_err(|e| format!("Failed to run njb-sendtr: {}", e))?;
+
+            if !status.success() {
+                return Err("njb-sendtr returned an error during transfer".to_string());
+            }
+
+            return Ok(Track {
+                id: 999,
+                title,
+                artist,
+                album,
+                genre,
+                year,
+                track_nr,
+                length_sec,
+                bitrate_kbps,
+                filesize_bytes,
+                filename,
+                codec: codec.to_string(),
+            });
+        }
+
+        // Simulator path
+        let mut sim = SIMULATOR.lock().unwrap();
+        let new_id = sim.next_track_id();
+        let track = Track {
+            id: new_id,
+            title,
+            artist,
+            album,
+            genre,
+            year,
+            track_nr,
+            length_sec,
+            bitrate_kbps,
+            filesize_bytes,
+            filename,
+            codec: codec.to_string(),
+        };
+        sim.add_track(track.clone());
+        Ok(track)
+    }
+
+    /// Delete a track by ID
+    pub fn delete_track(track_id: u32, force_simulation: bool) -> Result<(), String> {
+        let hardware_connected = Self::is_hardware_connected();
+
+        if hardware_connected && !force_simulation && Self::has_system_libnjb() {
+            let status = Command::new("njb-delfile")
+                .arg(track_id.to_string())
+                .status()
+                .map_err(|e| format!("Failed to run njb-delfile: {}", e))?;
+
+            if !status.success() {
+                return Err("njb-delfile failed to delete track on hardware".to_string());
+            }
+            return Ok(());
+        }
+
+        let mut sim = SIMULATOR.lock().unwrap();
+        sim.delete_track(track_id)
+    }
+
+    /// Set owner string on device
+    pub fn set_owner_name(new_name: &str, force_simulation: bool) -> Result<(), String> {
+        let hardware_connected = Self::is_hardware_connected();
+
+        if hardware_connected && !force_simulation && Self::has_system_libnjb() {
+            let status = Command::new("njb-owner")
+                .arg(new_name)
+                .status()
+                .map_err(|e| format!("Failed to set owner on hardware: {}", e))?;
+
+            if !status.success() {
+                return Err("Failed to update owner string on device".to_string());
+            }
+            return Ok(());
+        }
+
+        let mut sim = SIMULATOR.lock().unwrap();
+        sim.set_owner_name(new_name);
+        Ok(())
+    }
+
+    /// List playlists
+    pub fn list_playlists(_force_simulation: bool) -> Vec<Playlist> {
+        let sim = SIMULATOR.lock().unwrap();
+        sim.playlists.clone()
+    }
+
+    /// Create new playlist
+    pub fn create_playlist(name: &str, track_ids: &[u32], _force_simulation: bool) -> Result<Playlist, String> {
+        let mut sim = SIMULATOR.lock().unwrap();
+        let next_id = sim.playlists.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+        let playlist = Playlist {
+            id: next_id,
+            name: name.to_string(),
+            track_ids: track_ids.to_vec(),
+        };
+        sim.playlists.push(playlist.clone());
+        sim.recalculate_space();
+        Ok(playlist)
+    }
+
+    /// Delete playlist
+    pub fn delete_playlist(id: u32, _force_simulation: bool) -> Result<(), String> {
+        let mut sim = SIMULATOR.lock().unwrap();
+        sim.playlists.retain(|p| p.id != id);
+        sim.recalculate_space();
+        Ok(())
+    }
+
+    /// Get current LCD display state
+    pub fn get_lcd_state() -> LcdDisplayState {
+        let sim = SIMULATOR.lock().unwrap();
+        sim.lcd_state.clone()
+    }
+
+    /// Update simulated LCD state (e.g. user toggles play/pause, changes track or scrolls menu)
+    pub fn update_lcd_state(action: &str, param: Option<String>) -> LcdDisplayState {
+        let mut sim = SIMULATOR.lock().unwrap();
+        match action {
+            "play_pause" => {
+                sim.lcd_state.is_playing = !sim.lcd_state.is_playing;
+            }
+            "select_track" => {
+                if let Some(track_id_str) = param {
+                    if let Ok(track_id) = track_id_str.parse::<u32>() {
+                        let found_track = sim.tracks.iter().find(|t| t.id == track_id).cloned();
+                        if let Some(t) = found_track {
+                            sim.lcd_state.screen_mode = "now_playing".to_string();
+                            sim.lcd_state.title = t.title;
+                            sim.lcd_state.subtitle = t.artist;
+                            sim.lcd_state.detail = format!("{} ({})", t.album, t.year);
+                            sim.lcd_state.elapsed_sec = 0;
+                            sim.lcd_state.total_sec = t.length_sec;
+                            sim.lcd_state.is_playing = true;
+                        }
+                    }
+                }
+            }
+            "scroll_up" => {
+                if sim.lcd_state.scroll_index > 0 {
+                    sim.lcd_state.scroll_index -= 1;
+                }
+            }
+            "scroll_down" => {
+                if sim.lcd_state.scroll_index + 1 < sim.lcd_state.menu_items.len() {
+                    sim.lcd_state.scroll_index += 1;
+                }
+            }
+            "menu_mode" => {
+                sim.lcd_state.screen_mode = "menu".to_string();
+            }
+            "now_playing_mode" => {
+                sim.lcd_state.screen_mode = "now_playing".to_string();
+            }
+            "status_mode" => {
+                sim.lcd_state.screen_mode = "status".to_string();
+            }
+            "volume_up" => {
+                if sim.lcd_state.volume_level < 25 {
+                    sim.lcd_state.volume_level += 1;
+                }
+            }
+            "volume_down" => {
+                if sim.lcd_state.volume_level > 0 {
+                    sim.lcd_state.volume_level -= 1;
+                }
+            }
+            _ => {}
+        }
+        sim.lcd_state.clone()
+    }
+
+    fn parse_njb_track_line(line: &str) -> Option<Track> {
+        // Fallback line parser if njb-tracks is formatted as:
+        // id: 1 title: "Foo" artist: "Bar" album: "Baz" ...
+        if !line.contains("Title:") && !line.contains("title") {
+            return None;
+        }
+        Some(Track {
+            id: 1,
+            title: line.to_string(),
+            artist: "Device Track".to_string(),
+            album: "Unknown".to_string(),
+            genre: "Unknown".to_string(),
+            year: 2004,
+            track_nr: 1,
+            length_sec: 180,
+            bitrate_kbps: 192,
+            filesize_bytes: 4_000_000,
+            filename: "track.mp3".to_string(),
+            codec: "MP3".to_string(),
+        })
+    }
+}
