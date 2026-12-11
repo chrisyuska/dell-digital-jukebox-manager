@@ -334,7 +334,7 @@ impl DjManager {
                             sim.lcd_state.screen_mode = "now_playing".to_string();
                             sim.lcd_state.title = t.title;
                             sim.lcd_state.subtitle = t.artist;
-                            sim.lcd_state.detail = format!("{} ({})", t.album, t.year);
+                            sim.lcd_state.detail = t.album;
                             sim.lcd_state.elapsed_sec = 0;
                             sim.lcd_state.total_sec = t.length_sec;
                             sim.lcd_state.is_playing = true;

@@ -11,12 +11,12 @@
   --accent-green: #238636;
   --accent-danger: #da3633;
 
-  /* Retro Dell DJ LCD Colors (Classic Blue EL Backlight) */
-  --lcd-bg: #4a9eb0;
-  --lcd-bg-dark: #377d8c;
-  --lcd-pixel: #0c2b33;
-  --lcd-pixel-dim: #2b5f69;
-  --lcd-glow: rgba(74, 158, 176, 0.4);
+  /* Retro Dell DJ LCD Colors (Electric Cerulean Blue EL Backlight from reference photo) */
+  --lcd-bg: #149bf9;
+  --lcd-bg-dark: #0a81d8;
+  --lcd-pixel: #041a2f;
+  --lcd-pixel-dim: #093457;
+  --lcd-glow: rgba(18, 154, 247, 0.5);
 
   /* Hardware Chassis */
   --chassis-silver-top: #e0e4e8;
@@ -56,6 +56,9 @@ body {
   align-items: center;
   justify-content: space-between;
   padding: 0 24px;
+  position: sticky;
+  top: 0;
+  z-index: 100;
 }
 
 /* SMART DRIVER ALERT BANNER */
@@ -66,6 +69,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  position: sticky;
+  top: 64px;
+  z-index: 99;
   animation: slideDown 0.25s ease-out;
 }
 
@@ -108,26 +114,14 @@ body {
 .brand {
   display: flex;
   align-items: center;
-  gap: 14px;
-}
-
-.dell-logo {
-  font-family: 'Chakra Petch', sans-serif;
-  font-weight: 700;
-  font-size: 24px;
-  letter-spacing: 2px;
-  color: #fff;
-  background: linear-gradient(135deg, #0076ce, #004c8c);
-  padding: 4px 10px;
-  border-radius: 4px;
-  border: 1px solid #2086d4;
-  box-shadow: 0 2px 6px rgba(0, 118, 206, 0.4);
+  gap: 12px;
 }
 
 .brand-text h1 {
-  font-size: 16px;
-  font-weight: 600;
+  font-size: 18px;
+  font-weight: 700;
   color: #fff;
+  letter-spacing: 0.2px;
 }
 
 .gen-badge {
@@ -173,11 +167,12 @@ body {
   flex: 1;
   padding: 24px;
   gap: 24px;
+  align-items: flex-start;
 }
 
 /* HARDWARE COLUMN (Simulated Dell DJ) */
 .hardware-col {
-  width: 340px;
+  width: 390px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -187,78 +182,109 @@ body {
 
 .dj-hardware-chassis {
   width: 100%;
-  max-width: 330px;
-  background: linear-gradient(180deg, var(--chassis-silver-top) 0%, var(--chassis-silver-mid) 40%, var(--chassis-silver-bottom) 100%);
-  border: 2px solid var(--chassis-border);
-  border-radius: 36px 36px 28px 28px;
-  padding: 20px 18px 24px;
-  box-shadow: 0 16px 32px rgba(0, 0, 0, 0.6), inset 0 2px 4px rgba(255, 255, 255, 0.8), inset 0 -4px 8px rgba(0, 0, 0, 0.4);
+  max-width: 376px;
+  /* Authentic smooth brushed aluminum chassis with 3D cylindrical roll-off on all 4 sides */
+  background: 
+    /* Horizontal Cylindrical roll-off: Left and Right curved borders */
+    linear-gradient(90deg, 
+      #8c95a1 0%, 
+      #b8c0cb 3%, 
+      #e2e7ee 8%, 
+      #c4ccd6 14%, 
+      transparent 18%, 
+      transparent 82%, 
+      #c4ccd6 86%, 
+      #e2e7ee 92%, 
+      #b8c0cb 97%, 
+      #8c95a1 100%
+    ),
+    /* Vertical Cylindrical roll-off: Top and Bottom curved borders with soft specular crest */
+    linear-gradient(180deg, 
+      #8c95a1 0%, 
+      #b8c0cb 2%, 
+      #edf2f8 5%, 
+      #cad2dd 8%, 
+      transparent 12%, 
+      transparent 86%, 
+      #b8c1cc 90%, 
+      #d0d8e2 95%, 
+      #9da7b4 98.5%, 
+      #88929e 100%
+    ),
+    /* Base satin aluminum plate */
+    radial-gradient(ellipse at 50% 15%, #edf2f7 0%, #d8dfe7 42%, #bcc5d0 82%, #abb5c2 100%);
+  border: 1.5px solid #8c95a0;
+  /* Top and bottom slightly rounded (convex bowed arcs) */
+  border-radius: 50% 50% 46% 46% / 24px 24px 30px 30px;
+  /* Top: 48px, Left/Right: 44px, Bottom: 54px */
+  padding: 48px 44px 54px;
+  box-shadow: 
+    0 24px 48px rgba(0, 0, 0, 0.75),
+    inset 0 3px 5px rgba(255, 255, 255, 0.9),
+    inset 6px 0 10px rgba(0, 0, 0, 0.15),
+    inset -6px 0 10px rgba(0, 0, 0, 0.15),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.15);
   display: flex;
   flex-direction: column;
   align-items: center;
   user-select: none;
 }
 
-.dj-chassis-top {
+/* Brushed Metallic Inner Faceplate - Slightly glossy/reflective, flush with aluminum chassis */
+.dj-inner-faceplate {
   width: 100%;
+  background: 
+    linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.04) 35%, rgba(0, 0, 0, 0) 55%),
+    linear-gradient(180deg, #7c8592 0%, #6d7683 35%, #5e6673 75%, #525a66 100%);
+  border: 1px solid rgba(0, 0, 0, 0.45);
+  /* Follows the slight crown of the outer chassis */
+  border-radius: 46% 46% 40% 40% / 14px 14px 18px 18px;
+  padding: 16px 6px 6px;
+  /* Flush with aluminum border - no outer drop shadow casting onto chassis */
+  box-shadow: 
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.45),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.4);
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
   align-items: center;
-  padding: 0 10px 12px;
+  position: relative;
 }
 
-.dell-emboss {
-  font-family: 'Inter', sans-serif;
-  font-weight: 800;
-  font-size: 16px;
-  letter-spacing: 2.5px;
-  color: #4a515a;
-  text-shadow: 1px 1px 0 rgba(255, 255, 255, 0.8), -1px -1px 0 rgba(0, 0, 0, 0.2);
-}
-
-.mic-hole {
-  width: 4px;
-  height: 4px;
-  background-color: #222;
-  border-radius: 50%;
-  box-shadow: inset 0 1px 1px #000;
-}
-
-/* AUTHENTIC 160x104 BLUE LCD SCREEN */
+/* AUTHENTIC 160x104 BLUE LCD SCREEN - Borderless inside recess */
 .lcd-housing {
   width: 100%;
-  background-color: #1a1e22;
-  padding: 8px;
-  border-radius: 8px;
-  border: 2px solid #5a626a;
-  box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.8);
+  background-color: transparent;
+  padding: 0;
+  border-radius: 4px;
+  border: 1.5px solid #282f38;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6), 0 1px 1px rgba(255, 255, 255, 0.25);
+  overflow: hidden;
 }
 
 .lcd-screen {
   width: 100%;
-  height: 190px;
-  background: linear-gradient(180deg, var(--lcd-bg) 0%, var(--lcd-bg-dark) 100%);
-  border-radius: 4px;
-  padding: 8px 10px;
+  height: 180px;
+  background: linear-gradient(180deg, #189efb 0%, #0c8ee6 50%, #0672ca 100%);
+  border-radius: 3px;
+  padding: 7px 10px 4px;
   color: var(--lcd-pixel);
-  font-family: 'VT323', monospace;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   position: relative;
   overflow: hidden;
-  box-shadow: 0 0 16px var(--lcd-glow), inset 0 0 8px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 0 18px var(--lcd-glow), inset 0 0 10px rgba(0, 0, 0, 0.25);
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
 }
 
-/* Pixel Grid Overlay */
+/* Subtle dot-matrix LCD scanline effect */
 .lcd-screen::before {
   content: "";
   position: absolute;
   top: 0; left: 0; right: 0; bottom: 0;
   background: repeating-linear-gradient(
     0deg,
-    rgba(12, 43, 51, 0.08),
-    rgba(12, 43, 51, 0.08) 1px,
+    rgba(4, 26, 47, 0.08),
+    rgba(4, 26, 47, 0.08) 1px,
     transparent 1px,
     transparent 2px
   );
@@ -266,148 +292,257 @@ body {
   z-index: 10;
 }
 
-.lcd-header {
+.lcd-top-header {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: center;
-  font-size: 15px;
-  font-weight: bold;
-  border-bottom: 2px solid var(--lcd-pixel);
-  padding-bottom: 2px;
-  letter-spacing: 1px;
+  height: 20px;
+  font-size: 16px;
+  line-height: 1;
 }
 
-.lcd-battery {
+.lcd-battery-icon {
   display: flex;
   align-items: center;
+  gap: 1px;
 }
 
-.bat-body {
+.bat-outline {
   width: 22px;
   height: 10px;
   border: 1.5px solid var(--lcd-pixel);
   border-radius: 1px;
   padding: 1px;
   display: flex;
-  gap: 1px;
+  gap: 1.5px;
 }
 
-.bat-tip {
+.bat-pip {
   width: 2px;
-  height: 5px;
+  height: 4px;
   background-color: var(--lcd-pixel);
   border-radius: 0 1px 1px 0;
 }
 
 .bat-seg {
   flex: 1;
-  background-color: transparent;
-}
-
-.bat-seg.filled {
   background-color: var(--lcd-pixel);
 }
 
+.bat-seg.empty {
+  background-color: transparent;
+}
+
+.lcd-header-title {
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.2px;
+  text-align: center;
+}
+
+.lcd-header-spacer {
+  width: 25px; /* balances battery icon width for exact center alignment */
+}
+
+.lcd-divider-line {
+  width: 100%;
+  height: 1px;
+  background-color: var(--lcd-pixel);
+  margin: 3px 0 2px;
+}
+
+.lcd-sub-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 14px;
+}
+
+.lcd-play-indicator {
+  font-size: 10px;
+  line-height: 1;
+}
+
+.lcd-eq-badge {
+  border: 1.5px solid var(--lcd-pixel);
+  font-size: 10px;
+  font-weight: bold;
+  padding: 0 2px;
+  border-radius: 1px;
+  line-height: 1;
+  letter-spacing: 0.5px;
+}
+
+/* LCD Body Stack (Centered 3 Lines) */
 .lcd-body {
   flex: 1;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  padding: 4px 0;
 }
 
 .lcd-view-hidden {
   display: none !important;
 }
 
-.lcd-track-num {
-  font-size: 13px;
-  letter-spacing: 1px;
+.lcd-title-wrapper {
+  width: 100%;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.lcd-song-info-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  margin: auto 0;
+  gap: 2px;
 }
 
 .lcd-song-title {
-  font-size: 21px;
-  font-weight: bold;
-  letter-spacing: 0.5px;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.2px;
+  line-height: 20px;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-transform: uppercase;
+  text-align: center;
+  width: 100%;
 }
 
-.lcd-artist-name {
-  font-size: 16px;
-  text-transform: uppercase;
+.lcd-song-title.is-scrolling {
+  display: inline-flex;
+  width: max-content;
+  text-align: left;
+  animation: lcd-scroll-loop 12s linear infinite;
+}
+
+.marquee-content {
+  display: inline-block;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.marquee-gap {
+  display: inline-block;
+  width: 36px;
+  flex-shrink: 0;
+}
+
+@keyframes lcd-scroll-loop {
+  0%, 15% {
+    transform: translateX(0%);
+  }
+  85%, 100% {
+    transform: translateX(-50%);
+  }
 }
 
 .lcd-album-info {
-  font-size: 13px;
-  color: var(--lcd-pixel-dim);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.2px;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
-/* Animated EQ Bars on LCD */
-.lcd-eq-bars {
+.lcd-artist-name {
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.2px;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* LCD Footer Playback - Anchored directly to bottom edge */
+.lcd-footer-playback {
   display: flex;
-  gap: 4px;
-  height: 14px;
-  align-items: flex-end;
-  margin: 6px 0 3px;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: auto;
 }
 
-.eq-col {
-  width: 5px;
-  background-color: var(--lcd-pixel);
-  animation: eq-bounce 0.8s infinite ease-in-out alternate;
+.lcd-track-counter {
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 14px;
+  letter-spacing: -0.2px;
+  text-align: left;
+  margin-bottom: 2px;
 }
 
-.eq-col:nth-child(2) { animation-delay: 0.15s; }
-.eq-col:nth-child(3) { animation-delay: 0.3s; }
-.eq-col:nth-child(4) { animation-delay: 0.45s; }
-.eq-col:nth-child(5) { animation-delay: 0.2s; }
-.eq-col:nth-child(6) { animation-delay: 0.35s; }
-.eq-col:nth-child(7) { animation-delay: 0.1s; }
-.eq-col:nth-child(8) { animation-delay: 0.25s; }
-
-@keyframes eq-bounce {
-  0% { height: 2px; }
-  100% { height: 14px; }
-}
-
-.lcd-progress-wrapper {
+/* Authentic Dell DJ Progress Bar: 1px baseline matching top divider, 5x taller (5px) solid played chunk */
+.lcd-progress-track {
+  width: 100%;
+  height: 6px;
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 4px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  box-shadow: none;
+  margin-bottom: 2px;
 }
 
-.lcd-time {
-  font-size: 13px;
-}
-
-.lcd-progress-bar {
-  flex: 1;
-  height: 6px;
-  border: 1px solid var(--lcd-pixel);
-  padding: 1px;
-}
-
-.lcd-progress-fill {
-  height: 100%;
+/* Thin 1px black baseline spanning full width, matching divider line under Now Playing */
+.lcd-progress-track::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
   background-color: var(--lcd-pixel);
-  transition: width 0.3s;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+/* 5x taller (5px) solid black chunk replacing the 1px bar as playback progresses */
+.lcd-progress-chunk {
+  position: relative;
+  height: 5px;
+  background-color: var(--lcd-pixel);
+  transition: width 0.2s linear;
+  z-index: 1;
+}
+
+.lcd-time-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.1px;
+  margin: 0;
+  padding: 0;
 }
 
 /* LCD Menu View */
 .lcd-menu-header {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: bold;
   border-bottom: 1px dashed var(--lcd-pixel);
   margin-bottom: 4px;
+  padding-bottom: 2px;
 }
 
 .lcd-menu-list {
   list-style: none;
   font-size: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .lcd-menu-list li {
@@ -422,16 +557,16 @@ body {
 
 /* LCD Syncing / USB View */
 .lcd-usb-icon {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: bold;
   text-align: center;
 }
 
 .lcd-sync-title {
-  font-size: 20px;
+  font-size: 19px;
   font-weight: bold;
   text-align: center;
-  margin: 6px 0;
+  margin: 8px 0;
 }
 
 .lcd-sync-spinner {
@@ -449,169 +584,294 @@ body {
 .lcd-sync-sub {
   font-size: 13px;
   text-align: center;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
-.lcd-footer {
-  display: flex;
-  justify-content: space-between;
-  font-size: 13px;
-  font-weight: bold;
-  border-top: 1px solid var(--lcd-pixel);
-  padding-top: 2px;
-}
-
-/* HARDWARE CONTROLS DECK */
-.controls-deck {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-  margin-top: 18px;
-}
-
-.btn-row {
+/* Brand Plate under Screen: DELL on left, DIGITAL JUKEBOX on right */
+.dj-faceplate-branding {
   width: 100%;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0 12px;
+  padding: 10px 4px 10px;
 }
 
-.dj-btn {
-  background: linear-gradient(180deg, #f4f7f9 0%, #cbd2d8 100%);
-  border: 1px solid #7c858e;
-  color: #2c333a;
-  font-weight: 700;
-  cursor: pointer;
-  box-shadow: 0 3px 5px rgba(0, 0, 0, 0.35), inset 0 1px 0 #fff;
-  transition: all 0.1s;
-}
-
-.dj-btn:active {
-  transform: translateY(2px);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 2px rgba(0, 0, 0, 0.3);
-  background: #b8c0c8;
-}
-
-.dj-btn-round {
-  width: 58px;
-  height: 30px;
-  border-radius: 15px;
-  font-size: 10px;
-  letter-spacing: 0.5px;
-}
-
-.dj-model-badge {
-  font-family: 'Chakra Petch', sans-serif;
-  font-size: 11px;
-  font-weight: 700;
-  color: #555e67;
+.dell-classic-logo {
+  font-family: 'Inter', sans-serif;
+  font-weight: 900;
+  font-size: 20px;
   letter-spacing: 1px;
+  color: #12161c;
+  display: flex;
+  align-items: center;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
-/* THE FAMOUS ROLLER BARREL */
-.barrel-roller-section {
+.dell-char {
+  display: inline-block;
+}
+
+.dell-slanted-e {
+  transform: rotate(-18deg) scale(1.05);
+  transform-origin: center;
+  margin: 0 -0.5px;
+}
+
+.dj-classic-text {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 6px;
+  width: 68px;
+  gap: 2px;
+  transform: scaleX(1.3) scaleY(0.85);
+  transform-origin: right center;
 }
 
-.barrel-guide {
+.dj-text-line {
   display: flex;
-  flex-direction: column;
+  justify-content: space-between;
+  width: 100%;
+  font-family: 'Inter', -apple-system, sans-serif;
+  font-size: 8px;
+  font-weight: 900;
+  color: #12161c;
+  line-height: 1;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+/* UPPER CONTROL ROW: Back Button, Oval Roller Pod, Home Button */
+.dj-upper-controls {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
   align-items: center;
-  background-color: #3b4249;
-  padding: 6px;
-  border-radius: 12px;
-  box-shadow: inset 0 2px 5px #000, 0 1px 2px rgba(255, 255, 255, 0.4);
+  padding: 2px 8px 12px;
+  gap: 12px;
 }
 
-.barrel-arrow-btn {
-  background: none;
-  border: none;
-  color: #a0aab4;
-  font-size: 10px;
-  cursor: pointer;
-  padding: 2px 14px;
-}
-
-.barrel-arrow-btn:hover {
-  color: #fff;
-}
-
-.barrel-roller {
-  width: 90px;
-  height: 38px;
-  background: linear-gradient(180deg, #30373d 0%, #a4b0ba 35%, #f0f4f8 50%, #88949e 65%, #252b31 100%);
-  border-radius: 6px;
-  border: 1px solid #222;
-  cursor: ns-resize;
+.dj-round-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  /* Flat turned silver metallic disc matching pill buttons, set flush with faceplate */
+  background: linear-gradient(135deg, #dce2e9 0%, #b8c0cb 25%, #8892a0 50%, #a4adb9 75%, #bcc4cf 100%);
+  border: 2px solid #38bdf8; /* Prominent Blue-LED border */
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.6);
+  cursor: pointer;
+  box-shadow: 
+    0 0 9px rgba(0, 180, 255, 0.8),
+    0 0 3px rgba(0, 180, 255, 0.95),
+    inset 0 1px 2px rgba(255, 255, 255, 0.6),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.35);
+  transition: all 0.1s;
+}
+
+.dj-round-btn:hover {
+  box-shadow: 
+    0 0 14px rgba(0, 195, 255, 0.95),
+    0 0 4px rgba(0, 195, 255, 1),
+    inset 0 1.5px 2px rgba(255, 255, 255, 1);
+}
+
+.dj-round-btn:active {
+  transform: translateY(1px);
+  box-shadow: 
+    0 0 6px rgba(0, 170, 255, 0.7),
+    inset 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.hw-icon-back, .hw-icon-home {
+  color: #00d2ff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* Well-defined crisp icon with no fuzzy glow */
+}
+
+.hw-icon-back svg, .hw-icon-home svg {
+  display: block;
+  fill: #00d2ff;
+}
+
+/* Oval Roller Pod Mound - Gentle-sloping rounded hill with clearly visible specular peak and seamless fade */
+.dj-roller-pod {
+  flex: 1;
+  max-width: 112px;
+  height: 48px;
+  border: none;
+  box-shadow: none; /* No floating drop shadow */
+  border-radius: 40% / 50%;
+  /* Seamless gentle hill: lighter peak brightness fading symmetrically to 0 at edges */
+  background: radial-gradient(ellipse 65% 50% at 50% 50%, rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0.12) 45%, rgba(255, 255, 255, 0) 88%, transparent 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 7px;
   position: relative;
+}
+
+.roller-barrel-well {
+  width: 58px;
+  height: 32px;
+  background: #090c10;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 
+    inset 0 3px 6px rgba(0, 0, 0, 0.95),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.8),
+    0 1px 1px rgba(255, 255, 255, 0.12);
+  position: relative;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
   overflow: hidden;
 }
 
-.barrel-roller:active {
-  box-shadow: 0 2px 3px rgba(0, 0, 0, 0.8);
+.roller-barrel-well:active {
+  cursor: grabbing;
 }
 
-.roller-ridges {
+.roller-barrel-well:active .roller-cylinder {
+  transform: scale(0.97);
+}
+
+.roller-barrel-well:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
+}
+
+/* Subtle side backlight reflection in the well cutout */
+.roller-barrel-well::before,
+.roller-barrel-well::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  background: rgba(18, 154, 247, 0.4);
+  filter: blur(1px);
+  pointer-events: none;
+}
+.roller-barrel-well::before { left: 0px; }
+.roller-barrel-well::after { right: 0px; }
+
+/* The Black Cylindrical Roller with Smooth Infinite Rib Translation */
+.roller-cylinder {
+  width: 52px;
+  height: 28px;
+  border-radius: 4px;
+  border: 1px solid #111417;
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.9), inset 0 -2px 4px rgba(0, 0, 0, 0.9);
+  background-color: #121518;
+  background-image: 
+    linear-gradient(180deg, rgba(0, 0, 0, 0.8) 0%, rgba(255, 255, 255, 0.15) 30%, rgba(0, 0, 0, 0.2) 65%, rgba(0, 0, 0, 0.85) 100%),
+    repeating-linear-gradient(
+      0deg,
+      #13161a,
+      #13161a 2.5px,
+      #2b323b 3.5px,
+      #090b0d 5px
+    );
+  background-size: 100% 100%, 100% 10px;
+  background-position: 0 0, 0 0px;
+  transition: transform 0.05s ease-out;
+}
+
+/* LOWER CONTROL ROW: Vertical Pill Media Buttons Centered Relative to Each Other */
+.dj-lower-controls {
   width: 100%;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  justify-content: center;
+  align-items: center; /* Vertically center-aligns buttons with each other */
+  gap: 62px; /* Noticeably more space between buttons than to edge of faceplate */
+  padding: 24px 8px 14px;
 }
 
-.roller-ridges span {
-  width: 100%;
-  height: 2px;
-  background-color: rgba(0, 0, 0, 0.35);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.3);
+.media-btn-anchor {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.barrel-label {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  color: #4a515a;
-}
-
-/* Bottom Media Buttons */
-.bottom-row {
-  gap: 8px;
-}
-
-.dj-btn-media {
-  flex: 1;
-  height: 32px;
-  border-radius: 6px;
+.media-btn-anchor .media-label-icon {
+  position: absolute;
+  bottom: calc(100% + 7px); /* Anchored directly above each respective button */
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: 'Inter', sans-serif;
   font-size: 11px;
-}
-
-.dj-btn-play {
-  font-weight: 800;
-  color: #0076ce;
-}
-
-.dj-chassis-bottom {
-  margin-top: 18px;
-  border-top: 1px solid rgba(0, 0, 0, 0.2);
-  padding-top: 8px;
-  width: 100%;
-  text-align: center;
-}
-
-.chassis-connector-label {
-  font-size: 9px;
   font-weight: 700;
-  color: #555e67;
-  letter-spacing: 1.5px;
+  color: #12161c;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.25);
+  line-height: 1;
+  text-align: center;
+  user-select: none;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.media-btn-anchor .media-label-icon.center-label {
+  font-size: 10px;
+  letter-spacing: -0.5px;
+}
+
+/* Turned Silver Media Buttons Reflecting Gunmetal Tones with Prominent Blue-LED Border */
+.dj-pill-btn {
+  background: linear-gradient(135deg, #dce2e9 0%, #b8c0cb 25%, #8892a0 50%, #a4adb9 75%, #bcc4cf 100%);
+  border: 2px solid #38bdf8; /* Prominent Blue-LED border */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 
+    0 0 9px rgba(0, 180, 255, 0.8),
+    0 0 3px rgba(0, 180, 255, 0.95),
+    inset 0 1px 2px rgba(255, 255, 255, 0.6),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.35);
+  transition: all 0.1s;
+  padding: 0;
+  outline: none;
+}
+
+/* Shape 1: Reverse Button - Width 14px, straight on right, bowed on left, rounded on top/bottom */
+.dj-pill-btn.dj-btn-reverse {
+  width: 14px;
+  height: 48px;
+  border-radius: 5px 3px 3px 5px / 18px 5px 5px 18px;
+}
+
+/* Shape 2: Middle Play Button - Width 14px, taller, straight on left/right, rounded on top/bottom */
+.dj-pill-btn.dj-btn-play {
+  width: 14px;
+  height: 62px; /* Taller, centered with side buttons */
+  border-radius: 4px / 5px;
+}
+
+/* Shape 3: Forward Button - Width 14px, straight on left, bowed on right, rounded on top/bottom */
+.dj-pill-btn.dj-btn-forward {
+  width: 14px;
+  height: 48px;
+  border-radius: 3px 5px 5px 3px / 5px 18px 18px 5px;
+}
+
+.dj-pill-btn:hover {
+  box-shadow: 
+    0 0 12px rgba(0, 195, 255, 0.9),
+    0 0 3px rgba(0, 195, 255, 1),
+    inset 0 1px 2px rgba(255, 255, 255, 1);
+}
+
+.dj-pill-btn:active {
+  transform: translateY(1px);
+  box-shadow: 
+    0 0 6px rgba(0, 170, 255, 0.7),
+    inset 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
 /* Hardware Info Card */
@@ -738,7 +998,6 @@ body {
 .tabs-container {
   display: flex;
   flex-direction: column;
-  flex: 1;
   background-color: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: 12px;
@@ -776,7 +1035,6 @@ body {
 .tab-content {
   display: none;
   padding: 18px;
-  flex: 1;
 }
 
 .tab-content.active {
@@ -817,10 +1075,10 @@ body {
 /* TRACKS TABLE */
 .table-wrapper {
   overflow-y: auto;
-  flex: 1;
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  max-height: 480px;
+  /* Dynamically adjust max-height so it shrinks on smaller screens and doesn't force window scroll */
+  max-height: clamp(180px, calc(100vh - 430px), 520px);
 }
 
 .tracks-table {
@@ -1187,4 +1445,57 @@ input.input-lg { padding: 10px 14px; font-size: 14px; }
 }
 .guide-list a:hover {
   text-decoration: underline;
+}
+
+/* RESPONSIVE LAYOUT FOR SMALLER SCREENS */
+@media (max-height: 820px) {
+  .app-main {
+    padding: 16px;
+    gap: 16px;
+  }
+  .card {
+    padding: 14px;
+  }
+  .tab-content {
+    padding: 14px;
+  }
+  .table-wrapper {
+    max-height: clamp(160px, calc(100vh - 360px), 400px);
+  }
+}
+
+@media (max-height: 700px) {
+  .app-header {
+    height: 52px;
+  }
+  .driver-alert-banner {
+    top: 52px;
+  }
+  .app-main {
+    padding: 12px;
+    gap: 12px;
+  }
+  .card {
+    padding: 10px;
+  }
+  .tab-content {
+    padding: 12px;
+  }
+  .table-wrapper {
+    max-height: clamp(140px, calc(100vh - 300px), 300px);
+  }
+}
+
+@media (max-width: 960px) {
+  .app-main {
+    flex-direction: column;
+    align-items: center;
+  }
+  .hardware-col {
+    width: 100%;
+    max-width: 400px;
+  }
+  .manager-col {
+    width: 100%;
+  }
 }

@@ -15,9 +15,8 @@
       <!-- Top Global Bar -->
       <header class="app-header">
         <div class="brand">
-          <div class="dell-logo">DELL</div>
           <div class="brand-text">
-            <h1>Digital Jukebox Manager</h1>
+            <h1>DELL Digital Jukebox Manager</h1>
             <span class="gen-badge">1st Generation (2003)</span>
           </div>
         </div>
@@ -53,133 +52,141 @@
         <!-- LEFT: Simulated Dell DJ Hardware -->
         <aside class="hardware-col">
           <div class="dj-hardware-chassis">
-            <div class="dj-chassis-top">
-              <span class="dell-emboss">DELL</span>
-              <div class="mic-hole" title="Built-in Microphone"></div>
-            </div>
-
-            <!-- Authentic 160x104 Blue EL-Backlit LCD -->
-            <div class="lcd-housing">
-              <div class="lcd-screen" id="lcd-screen">
-                <!-- LCD Header -->
-                <div class="lcd-header">
-                  <div class="lcd-brand">DELL DJ</div>
-                  <div class="lcd-mode" id="lcd-mode-label">NOW PLAYING</div>
-                  <div class="lcd-battery" id="lcd-battery" title="Battery: 92%">
-                    <div class="bat-body">
-                      <span class="bat-seg filled"></span>
-                      <span class="bat-seg filled"></span>
-                      <span class="bat-seg filled"></span>
-                      <span class="bat-seg filled"></span>
+            <!-- Brushed Metallic Inner Faceplate -->
+            <div class="dj-inner-faceplate">
+              <!-- Authentic 160x104 Vibrant Blue EL-Backlit LCD -->
+              <div class="lcd-housing">
+                <div class="lcd-screen" id="lcd-screen">
+                  <!-- LCD Header: Battery on left, 'Now Playing' in center -->
+                  <div class="lcd-top-header">
+                    <div class="lcd-battery-icon" id="lcd-battery" title="Battery: 92%">
+                      <span class="bat-outline">
+                        <span class="bat-seg"></span>
+                        <span class="bat-seg"></span>
+                        <span class="bat-seg"></span>
+                        <span class="bat-seg"></span>
+                      </span>
+                      <span class="bat-pip"></span>
                     </div>
-                    <div class="bat-tip"></div>
-                  </div>
-                </div>
-
-                <!-- LCD Content: Now Playing View -->
-                <div class="lcd-body lcd-view-active" id="lcd-view-playing">
-                  <div class="lcd-track-num" id="lcd-track-num">TRACK 01/04</div>
-                  <div class="lcd-marquee-wrapper">
-                    <div class="lcd-song-title" id="lcd-title">Seven Nation Army</div>
-                  </div>
-                  <div class="lcd-artist-name" id="lcd-artist">The White Stripes</div>
-                  <div class="lcd-album-info" id="lcd-album">Elephant (2003)</div>
-
-                  <!-- LCD EQ & Progress -->
-                  <div class="lcd-eq-bars" id="lcd-eq-bars">
-                    <span class="eq-col h-3"></span>
-                    <span class="eq-col h-5"></span>
-                    <span class="eq-col h-2"></span>
-                    <span class="eq-col h-4"></span>
-                    <span class="eq-col h-6"></span>
-                    <span class="eq-col h-3"></span>
-                    <span class="eq-col h-5"></span>
-                    <span class="eq-col h-4"></span>
+                    <div class="lcd-header-title" id="lcd-mode-label">Now Playing</div>
+                    <div class="lcd-header-spacer"></div>
                   </div>
 
-                  <div class="lcd-progress-wrapper">
-                    <div class="lcd-time" id="lcd-time-elapsed">01:14</div>
-                    <div class="lcd-progress-bar">
-                      <div class="lcd-progress-fill" id="lcd-progress-fill" style="width: 35%;"></div>
+                  <!-- Thin Divider Line -->
+                  <div class="lcd-divider-line"></div>
+
+                  <!-- LCD Content: Now Playing View -->
+                  <div class="lcd-body lcd-view-active" id="lcd-view-playing">
+                    <!-- Top Sub-Header: Play triangle on left, [EQ] badge on right -->
+                    <div class="lcd-sub-header">
+                      <span class="lcd-play-indicator" id="lcd-play-icon">▶</span>
+                      <span class="lcd-eq-badge">EQ</span>
                     </div>
-                    <div class="lcd-time" id="lcd-time-total">03:52</div>
-                  </div>
-                </div>
 
-                <!-- LCD Content: Menu View -->
-                <div class="lcd-body lcd-view-hidden" id="lcd-view-menu">
-                  <div class="lcd-menu-header">MUSIC LIBRARY</div>
-                  <ul class="lcd-menu-list" id="lcd-menu-list">
-                    <li class="selected">&gt; Playlists</li>
-                    <li>Albums</li>
-                    <li>Artists</li>
-                    <li>Genres</li>
-                    <li>All Tracks</li>
-                    <li>Settings</li>
-                  </ul>
-                </div>
+                    <!-- Centered 3 Track Lines (Title, Album, Artist) -->
+                    <div class="lcd-song-info-stack">
+                      <div class="lcd-title-wrapper" id="lcd-title-wrapper">
+                        <div class="lcd-song-title" id="lcd-title">The Blue Channel</div>
+                      </div>
+                      <div class="lcd-album-info" id="lcd-album">tell all your friends</div>
+                      <div class="lcd-artist-name" id="lcd-artist">Taking Back Sunday</div>
+                    </div>
 
-                <!-- LCD Content: Transferring / USB View -->
-                <div class="lcd-body lcd-view-hidden" id="lcd-view-sync">
-                  <div class="lcd-usb-icon">⇋ USB ACTIVE ⇋</div>
-                  <div class="lcd-sync-title">SYNCING TRACKS</div>
-                  <div class="lcd-sync-spinner" id="lcd-sync-spinner">|||||||||||||||</div>
-                  <div class="lcd-sync-sub" id="lcd-sync-sub">Do not disconnect...</div>
-                </div>
-
-                <!-- LCD Footer -->
-                <div class="lcd-footer">
-                  <span id="lcd-status-icon">▶ PLAY</span>
-                  <span id="lcd-codec-label">192 KBPS MP3</span>
-                  <span id="lcd-volume-label">VOL 18</span>
-                </div>
-              </div>
-            </div>
-
-            <!-- Tactile Dell DJ Physical Controls -->
-            <div class="controls-deck">
-              <!-- Top Row: Back, Home -->
-              <div class="btn-row top-row">
-                <button class="dj-btn dj-btn-round" id="hw-btn-back" title="Back">
-                  <span>BACK</span>
-                </button>
-                <div class="dj-model-badge">DJ 20</div>
-                <button class="dj-btn dj-btn-round" id="hw-btn-home" title="Home Menu">
-                  <span>HOME</span>
-                </button>
-              </div>
-
-              <!-- Center: The Famous Dell DJ Cylindrical Roller Barrel -->
-              <div class="barrel-roller-section">
-                <div class="barrel-guide">
-                  <button class="barrel-arrow-btn" id="barrel-up" title="Scroll Up">▲</button>
-                  <div class="barrel-roller" id="barrel-roller" title="Scroll Barrel: Wheel up/down or Click to Select">
-                    <div class="roller-ridges">
-                      <span></span><span></span><span></span><span></span><span></span>
+                    <!-- Progress Area: 'X of Y' Track Count, Progress Bar, Elapsed & Negative Remaining Time -->
+                    <div class="lcd-footer-playback">
+                      <div class="lcd-track-counter" id="lcd-track-num">40 of 60</div>
+                      <div class="lcd-progress-track">
+                        <div class="lcd-progress-chunk" id="lcd-progress-fill" style="width: 15%;"></div>
+                      </div>
+                      <div class="lcd-time-row">
+                        <span class="lcd-time-elapsed" id="lcd-time-elapsed">00:00:19</span>
+                        <span class="lcd-time-remaining" id="lcd-time-total">-00:02:23</span>
+                      </div>
                     </div>
                   </div>
-                  <button class="barrel-arrow-btn" id="barrel-down" title="Scroll Down">▼</button>
+
+                  <!-- LCD Content: Menu View -->
+                  <div class="lcd-body lcd-view-hidden" id="lcd-view-menu">
+                    <div class="lcd-menu-header">Music Library</div>
+                    <ul class="lcd-menu-list" id="lcd-menu-list">
+                      <li class="selected">&gt; Playlists</li>
+                      <li>Albums</li>
+                      <li>Artists</li>
+                      <li>Genres</li>
+                      <li>All Tracks</li>
+                      <li>Settings</li>
+                    </ul>
+                  </div>
+
+                  <!-- LCD Content: Transferring / USB View -->
+                  <div class="lcd-body lcd-view-hidden" id="lcd-view-sync">
+                    <div class="lcd-usb-icon">⇋ USB ACTIVE ⇋</div>
+                    <div class="lcd-sync-title">SYNCING TRACKS</div>
+                    <div class="lcd-sync-spinner" id="lcd-sync-spinner">|||||||||||||||</div>
+                    <div class="lcd-sync-sub" id="lcd-sync-sub">Do not disconnect...</div>
+                  </div>
                 </div>
-                <div class="barrel-label">SCROLL / SELECT</div>
               </div>
 
-              <!-- Bottom Row: Prev, Play/Pause, Next -->
-              <div class="btn-row bottom-row">
-                <button class="dj-btn dj-btn-media" id="hw-btn-prev" title="Previous Track">
-                  <span>|◀◀</span>
+              <!-- Brand Plate under Screen: DELL on left, DIGITAL JUKEBOX on right -->
+              <div class="dj-faceplate-branding">
+                <div class="dell-classic-logo">
+                  <span class="dell-char">D</span>
+                  <span class="dell-char dell-slanted-e">E</span>
+                  <span class="dell-char">L</span>
+                  <span class="dell-char">L</span>
+                </div>
+                <div class="dj-classic-text">
+                  <div class="dj-text-line">
+                    <span>D</span><span>I</span><span>G</span><span>I</span><span>T</span><span>A</span><span>L</span>
+                  </div>
+                  <div class="dj-text-line">
+                    <span>J</span><span>U</span><span>K</span><span>E</span><span>B</span><span>O</span><span>X</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- UPPER CONTROL ROW: Back Button, Oval Roller Pod, Home Button -->
+              <div class="dj-upper-controls">
+                <button class="dj-round-btn" id="hw-btn-back" title="Back">
+                  <span class="hw-icon-back">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                      <path d="M19 9.5H11V5.5L3.5 12 11 18.5v-4h8v-5z"/>
+                    </svg>
+                  </span>
                 </button>
-                <button class="dj-btn dj-btn-media dj-btn-play" id="hw-btn-play" title="Play / Pause">
-                  <span id="hw-play-label">▶/❚❚</span>
-                </button>
-                <button class="dj-btn dj-btn-media" id="hw-btn-next" title="Next Track">
-                  <span>▶▶|</span>
+
+                <!-- Oval Roller Pod Island - Protruding Gunmetal Mound -->
+                <div class="dj-roller-pod" id="dj-roller-pod">
+                  <div class="roller-barrel-well" id="barrel-roller" tabindex="0" role="slider" aria-label="Dell DJ Scroll Wheel" title="Scroll Wheel (Drag, Mouse Wheel, or Arrow Keys, Click to Select/Play)">
+                    <div class="roller-cylinder" id="roller-cylinder"></div>
+                  </div>
+                </div>
+
+                <button class="dj-round-btn" id="hw-btn-home" title="Home Menu">
+                  <span class="hw-icon-home">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                      <path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/>
+                    </svg>
+                  </span>
                 </button>
               </div>
-            </div>
 
-            <!-- Chassis Bottom -->
-            <div class="dj-chassis-bottom">
-              <span class="chassis-connector-label">MINI-USB 2.0</span>
+              <!-- LOWER CONTROL ROW: Reverse, Play, Forward Media Buttons -->
+              <div class="dj-lower-controls">
+                <div class="media-btn-anchor">
+                  <div class="media-label-icon">⏮</div>
+                  <button class="dj-pill-btn dj-btn-reverse" id="hw-btn-prev" title="Previous Track"></button>
+                </div>
+                <div class="media-btn-anchor">
+                  <div class="media-label-icon center-label">▶/❚❚</div>
+                  <button class="dj-pill-btn dj-btn-play dj-pill-tall" id="hw-btn-play" title="Play / Pause"></button>
+                </div>
+                <div class="media-btn-anchor">
+                  <div class="media-label-icon">⏭</div>
+                  <button class="dj-pill-btn dj-btn-forward" id="hw-btn-next" title="Next Track"></button>
+                </div>
+              </div>
             </div>
           </div>
 

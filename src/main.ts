@@ -200,6 +200,17 @@ function formatDuration(sec: number): string {
   return `${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
+// Authentic Dell DJ LCD time format matching reference photo: 00:00:19 and -00:02:23
+function formatLcdTime(sec: number, isRemaining: boolean = false): string {
+  const safeSec = Math.max(0, Math.floor(sec));
+  const h = Math.floor(safeSec / 3600);
+  const m = Math.floor((safeSec % 3600) / 60);
+  const s = Math.floor(safeSec % 60);
+  const pad = (n: number) => (n < 10 ? '0' : '') + n;
+  const timeStr = `${pad(h)}:${pad(m)}:${pad(s)}`;
+  return isRemaining ? `-${timeStr}` : timeStr;
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -266,6 +277,10 @@ async function refreshDeviceStatus() {
 async function refreshTracks() {
   try {
     currentTracks = await bridge.getTracks();
+    const bIdx = currentTracks.findIndex(t => t.title === 'The Blue Channel');
+    if (bIdx !== -1 && activeTrackIndex === 0) {
+      activeTrackIndex = bIdx;
+    }
     renderTracksTable(currentTracks);
     updateStorageBar();
     const countEl = document.getElementById('tab-tracks-count');
@@ -406,6 +421,32 @@ function renderPlaylistsGrid(playlists: Playlist[]) {
   `).join('');
 }
 
+function setTitleWithScroll(titleEl: HTMLElement | null, text: string) {
+  if (!titleEl) return;
+  titleEl.classList.remove('is-scrolling');
+  titleEl.textContent = text;
+  titleEl.style.animationDuration = '';
+
+  const wrapper = titleEl.parentElement;
+  if (!wrapper) return;
+
+  requestAnimationFrame(() => {
+    // Check if title text overflows the wrapper
+    if (titleEl.scrollWidth > wrapper.clientWidth + 2) {
+      titleEl.innerHTML = `
+        <span class="marquee-content">${escapeHtml(text)}</span>
+        <span class="marquee-gap"></span>
+        <span class="marquee-content">${escapeHtml(text)}</span>
+        <span class="marquee-gap"></span>
+      `;
+      titleEl.classList.add('is-scrolling');
+      const singleWidth = titleEl.scrollWidth / 2;
+      const duration = Math.max(8, Math.min(24, Math.round(singleWidth / 22)));
+      titleEl.style.animationDuration = `${duration}s`;
+    }
+  });
+}
+
 function renderLcd(lcd: LcdDisplayState) {
   const modeLabel = document.getElementById('lcd-mode-label');
   const viewPlaying = document.getElementById('lcd-view-playing');
@@ -419,38 +460,50 @@ function renderLcd(lcd: LcdDisplayState) {
   const timeElapsedEl = document.getElementById('lcd-time-elapsed');
   const timeTotalEl = document.getElementById('lcd-time-total');
   const progressFill = document.getElementById('lcd-progress-fill');
-  const eqBars = document.getElementById('lcd-eq-bars');
-  const statusIcon = document.getElementById('lcd-status-icon');
-  const volLabel = document.getElementById('lcd-volume-label');
-  const playLabel = document.getElementById('hw-play-label');
+  const playIcon = document.getElementById('lcd-play-icon');
 
-  if (volLabel) volLabel.textContent = `VOL ${lcd.volume_level}`;
+  // Update battery segments
+  const batterySegments = document.querySelectorAll('#lcd-battery .bat-seg');
+  const filledBars = Math.min(4, Math.max(0, lcd.battery_bars ?? 4));
+  batterySegments.forEach((seg, i) => {
+    if (i < filledBars) {
+      seg.classList.remove('empty');
+    } else {
+      seg.classList.add('empty');
+    }
+  });
 
   if (lcd.screen_mode === 'now_playing') {
-    if (modeLabel) modeLabel.textContent = 'NOW PLAYING';
+    if (modeLabel) modeLabel.textContent = 'Now Playing';
     viewPlaying?.classList.remove('lcd-view-hidden');
     viewMenu?.classList.add('lcd-view-hidden');
     viewSync?.classList.add('lcd-view-hidden');
 
-    if (titleEl) titleEl.textContent = lcd.title;
-    if (artistEl) artistEl.textContent = lcd.subtitle;
+    if (titleEl) setTitleWithScroll(titleEl, lcd.title);
     if (albumEl) albumEl.textContent = lcd.detail;
-    if (trackNumEl) trackNumEl.textContent = `TRACK 0${activeTrackIndex + 1}/0${Math.max(1, currentTracks.length)}`;
+    if (artistEl) artistEl.textContent = lcd.subtitle;
 
-    if (timeElapsedEl) timeElapsedEl.textContent = formatDuration(lcd.elapsed_sec);
-    if (timeTotalEl) timeTotalEl.textContent = formatDuration(lcd.total_sec);
+    // Track position: e.g. "40 of 60"
+    if (trackNumEl) {
+      const total = Math.max(1, currentTracks.length);
+      const current = activeTrackIndex >= 0 && activeTrackIndex < currentTracks.length ? activeTrackIndex + 1 : 1;
+      trackNumEl.textContent = `${current} of ${total}`;
+    }
+
+    // Authentic LCD time formatting: 00:00:19 and -00:02:23
+    if (timeElapsedEl) timeElapsedEl.textContent = formatLcdTime(lcd.elapsed_sec);
+    const remainingSec = Math.max(0, lcd.total_sec - lcd.elapsed_sec);
+    if (timeTotalEl) timeTotalEl.textContent = formatLcdTime(remainingSec, true);
 
     const progressPct = lcd.total_sec > 0 ? (lcd.elapsed_sec / lcd.total_sec) * 100 : 0;
     if (progressFill) progressFill.style.width = `${progressPct}%`;
 
-    if (statusIcon) statusIcon.textContent = lcd.is_playing ? '▶ PLAY' : '❚❚ PAUSE';
-    if (playLabel) playLabel.textContent = lcd.is_playing ? '❚❚' : '▶';
-
-    if (eqBars) {
-      eqBars.style.visibility = lcd.is_playing ? 'visible' : 'hidden';
+    if (playIcon) {
+      playIcon.textContent = lcd.is_playing ? '▶' : '❚❚';
+      playIcon.style.opacity = '1';
     }
   } else if (lcd.screen_mode === 'menu') {
-    if (modeLabel) modeLabel.textContent = 'MENU';
+    if (modeLabel) modeLabel.textContent = 'Menu';
     viewPlaying?.classList.add('lcd-view-hidden');
     viewMenu?.classList.remove('lcd-view-hidden');
     viewSync?.classList.add('lcd-view-hidden');
@@ -464,7 +517,7 @@ function renderLcd(lcd: LcdDisplayState) {
       `).join('');
     }
   } else if (lcd.screen_mode === 'transferring') {
-    if (modeLabel) modeLabel.textContent = 'USB TRANSFER';
+    if (modeLabel) modeLabel.textContent = 'USB Transfer';
     viewPlaying?.classList.add('lcd-view-hidden');
     viewMenu?.classList.add('lcd-view-hidden');
     viewSync?.classList.remove('lcd-view-hidden');
@@ -480,8 +533,13 @@ function startPlaybackTicker() {
       if (currentLcdState.elapsed_sec < currentLcdState.total_sec) {
         currentLcdState.elapsed_sec += 1;
         const timeElapsedEl = document.getElementById('lcd-time-elapsed');
+        const timeTotalEl = document.getElementById('lcd-time-total');
         const progressFill = document.getElementById('lcd-progress-fill');
-        if (timeElapsedEl) timeElapsedEl.textContent = formatDuration(currentLcdState.elapsed_sec);
+
+        if (timeElapsedEl) timeElapsedEl.textContent = formatLcdTime(currentLcdState.elapsed_sec);
+        const remainingSec = Math.max(0, currentLcdState.total_sec - currentLcdState.elapsed_sec);
+        if (timeTotalEl) timeTotalEl.textContent = formatLcdTime(remainingSec, true);
+
         const progressPct = (currentLcdState.elapsed_sec / currentLcdState.total_sec) * 100;
         if (progressFill) progressFill.style.width = `${progressPct}%`;
       } else {
@@ -591,37 +649,8 @@ function setupEventListeners() {
     renderLcd(currentLcdState);
   });
 
-  // The Iconic Dell DJ Roller Barrel Scrolling
-  const barrel = document.getElementById('barrel-roller');
-  barrel?.addEventListener('wheel', async (e) => {
-    e.preventDefault();
-    if (e.deltaY < 0) {
-      currentLcdState = await bridge.controlLcd('scroll_up');
-    } else {
-      currentLcdState = await bridge.controlLcd('scroll_down');
-    }
-    renderLcd(currentLcdState);
-  });
-
-  barrel?.addEventListener('click', async () => {
-    // Click barrel to select menu item or toggle play
-    if (currentLcdState?.screen_mode === 'menu') {
-      currentLcdState = await bridge.controlLcd('now_playing_mode');
-    } else {
-      currentLcdState = await bridge.controlLcd('play_pause');
-    }
-    renderLcd(currentLcdState);
-  });
-
-  document.getElementById('barrel-up')?.addEventListener('click', async () => {
-    currentLcdState = await bridge.controlLcd('scroll_up');
-    renderLcd(currentLcdState);
-  });
-
-  document.getElementById('barrel-down')?.addEventListener('click', async () => {
-    currentLcdState = await bridge.controlLcd('scroll_down');
-    renderLcd(currentLcdState);
-  });
+  // The Iconic Dell DJ Roller Barrel Scrolling & Tactile Controller
+  setupScrollWheelController();
 
   // Dismiss Alert Banner
   document.getElementById('btn-dismiss-alert')?.addEventListener('click', () => {
@@ -724,6 +753,203 @@ function setupEventListeners() {
 
   document.getElementById('btn-execute-sync')?.addEventListener('click', async () => {
     alert('Synchronization complete! All new tracks have been added to your Dell Digital Jukebox.');
+  });
+}
+
+class RollerAudioFeedback {
+  private ctx: AudioContext | null = null;
+
+  private initCtx() {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (AudioCtx) {
+        this.ctx = new AudioCtx();
+      }
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+  }
+
+  playDetentClick() {
+    try {
+      this.initCtx();
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      // Sharp mechanical micro-click (like a mechanical rotary encoder notch)
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1400, this.ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(320, this.ctx.currentTime + 0.009);
+
+      gain.gain.setValueAtTime(0.18, this.ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.009);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+
+      osc.start();
+      osc.stop(this.ctx.currentTime + 0.01);
+    } catch {
+      // Audio context might be restricted before user gesture
+    }
+  }
+
+  playPressClick() {
+    try {
+      this.initCtx();
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(260, this.ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(120, this.ctx.currentTime + 0.025);
+
+      gain.gain.setValueAtTime(0.25, this.ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.025);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+
+      osc.start();
+      osc.stop(this.ctx.currentTime + 0.03);
+    } catch {}
+  }
+}
+
+function setupScrollWheelController() {
+  const barrel = document.getElementById('barrel-roller');
+  const cylinder = document.getElementById('roller-cylinder');
+  if (!barrel || !cylinder) return;
+
+  const audio = new RollerAudioFeedback();
+  let rollerVisualY = 0;
+  let detentAccumulator = 0;
+  const DETENT_THRESHOLD = 20; // 20px per detent step
+
+  const updateVisualPosition = (deltaY: number) => {
+    rollerVisualY = (rollerVisualY + deltaY) % 1000;
+    // Layer 1: lighting gradient (0 0), Layer 2: repeating 10px ribbed pattern translated by rollerVisualY
+    cylinder.style.backgroundPosition = `0 0, 0 ${rollerVisualY}px`;
+  };
+
+  const handleStep = async (direction: 'up' | 'down') => {
+    audio.playDetentClick();
+
+    if (currentLcdState?.screen_mode === 'now_playing') {
+      if (direction === 'down') {
+        await (window as any).nextTrack();
+      } else {
+        await (window as any).prevTrack();
+      }
+    } else {
+      if (direction === 'down') {
+        currentLcdState = await bridge.controlLcd('scroll_down');
+      } else {
+        currentLcdState = await bridge.controlLcd('scroll_up');
+      }
+      renderLcd(currentLcdState);
+    }
+  };
+
+  // 1. Mouse Wheel Scrolling
+  barrel.addEventListener('wheel', async (e: WheelEvent) => {
+    e.preventDefault();
+    const delta = Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 40);
+    updateVisualPosition(delta);
+
+    detentAccumulator += delta;
+    if (Math.abs(detentAccumulator) >= DETENT_THRESHOLD) {
+      const dir = detentAccumulator > 0 ? 'down' : 'up';
+      detentAccumulator = 0;
+      await handleStep(dir);
+    }
+  }, { passive: false });
+
+  // 2. Drag to Roll (Pointer Events)
+  let isDragging = false;
+  let startY = 0;
+  let lastY = 0;
+  let hasMoved = false;
+
+  barrel.addEventListener('pointerdown', (e: PointerEvent) => {
+    isDragging = true;
+    hasMoved = false;
+    startY = e.clientY;
+    lastY = e.clientY;
+    try {
+      barrel.setPointerCapture(e.pointerId);
+    } catch {}
+  });
+
+  barrel.addEventListener('pointermove', async (e: PointerEvent) => {
+    if (!isDragging) return;
+    const dy = e.clientY - lastY;
+    lastY = e.clientY;
+
+    if (Math.abs(e.clientY - startY) > 3) {
+      hasMoved = true;
+    }
+
+    updateVisualPosition(dy);
+    detentAccumulator += dy;
+
+    if (Math.abs(detentAccumulator) >= DETENT_THRESHOLD) {
+      const dir = detentAccumulator > 0 ? 'down' : 'up';
+      detentAccumulator = 0;
+      await handleStep(dir);
+    }
+  });
+
+  const endDrag = (e: PointerEvent) => {
+    if (!isDragging) return;
+    isDragging = false;
+    try {
+      barrel.releasePointerCapture(e.pointerId);
+    } catch {}
+  };
+
+  barrel.addEventListener('pointerup', endDrag);
+  barrel.addEventListener('pointercancel', endDrag);
+
+  // 3. Click Select / Play/Pause
+  barrel.addEventListener('click', async () => {
+    if (hasMoved) {
+      // User was dragging to roll; do not trigger click action
+      return;
+    }
+    audio.playPressClick();
+
+    if (currentLcdState?.screen_mode === 'menu') {
+      currentLcdState = await bridge.controlLcd('now_playing_mode');
+    } else {
+      currentLcdState = await bridge.controlLcd('play_pause');
+    }
+    renderLcd(currentLcdState);
+  });
+
+  // 4. Keyboard Navigation (Arrow Keys + Enter/Space)
+  barrel.addEventListener('keydown', async (e: KeyboardEvent) => {
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      updateVisualPosition(-18);
+      await handleStep('up');
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      updateVisualPosition(18);
+      await handleStep('down');
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      audio.playPressClick();
+      if (currentLcdState?.screen_mode === 'menu') {
+        currentLcdState = await bridge.controlLcd('now_playing_mode');
+      } else {
+        currentLcdState = await bridge.controlLcd('play_pause');
+      }
+      renderLcd(currentLcdState);
+    }
   });
 }
 
