@@ -1,0 +1,225 @@
+// Dell Digital Jukebox Manager - Shared Utility Functions
+
+export interface Track {
+  id: number;
+  title: string;
+  artist: string;
+  album: string;
+  genre: string;
+  year: number;
+  track_nr: number;
+  length_sec: number;
+  bitrate_kbps: number;
+  filesize_bytes: number;
+  filename: string;
+  codec: string;
+}
+
+export interface Playlist {
+  id: number;
+  name: string;
+  track_ids: number[];
+}
+
+export interface DeviceStatus {
+  connected: boolean;
+  model_name: string;
+  owner_name: string;
+  firmware_version: string;
+  battery_percent: number;
+  is_charging: boolean;
+  total_space_mb: number;
+  free_space_mb: number;
+  tracks_count: number;
+  playlists_count: number;
+  is_simulated: boolean;
+  connection_mode: string;
+}
+
+export interface LcdDisplayState {
+  screen_mode: string;
+  title: string;
+  subtitle: string;
+  detail: string;
+  elapsed_sec: number;
+  total_sec: number;
+  battery_bars: number;
+  is_playing: boolean;
+  volume_level: number;
+  scroll_index: number;
+  menu_items: string[];
+}
+
+export interface DriverStatus {
+  os: string;
+  driver_installed: boolean;
+  device_present: boolean;
+  needs_action: boolean;
+  message: string;
+}
+
+export interface StorageStats {
+  totalMb: number;
+  freeMb: number;
+  usedMb: number;
+  audioBytes: number;
+  audioMb: number;
+  systemMb: number;
+  audioPercent: number;
+  systemPercent: number;
+  usedPercent: number;
+  freeGb: string;
+  totalGb: string;
+  hddLabelGb: number;
+}
+
+/**
+ * Format seconds into mm:ss
+ */
+export function formatDuration(sec: number): string {
+  const safeSec = Math.max(0, Math.floor(sec));
+  const m = Math.floor(safeSec / 60);
+  const s = Math.floor(safeSec % 60);
+  return `${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+/**
+ * Format seconds into HH:MM:SS or -HH:MM:SS matching real Dell DJ 1st Gen LCD
+ */
+export function formatLcdTime(sec: number, isRemaining: boolean = false): string {
+  const safeSec = Math.max(0, Math.floor(sec));
+  const h = Math.floor(safeSec / 3600);
+  const m = Math.floor((safeSec % 3600) / 60);
+  const s = Math.floor(safeSec % 60);
+  const pad = (n: number) => (n < 10 ? '0' : '') + n;
+  const timeStr = `${pad(h)}:${pad(m)}:${pad(s)}`;
+  return isRemaining ? `-${timeStr}` : timeStr;
+}
+
+/**
+ * Format byte count into human-readable KB or MB
+ */
+export function formatBytes(bytes: number): string {
+  if (bytes < 0) return '0.0 KB';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Safely escape HTML characters (works in both DOM and Node environments)
+ */
+export function escapeHtml(unsafeText: string): string {
+  if (!unsafeText) return '';
+  return unsafeText
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+/**
+ * Filter tracks by title, artist, or album keyword
+ */
+export function filterTracks(tracks: Track[], query: string): Track[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return tracks;
+  return tracks.filter(
+    t =>
+      t.title.toLowerCase().includes(q) ||
+      t.artist.toLowerCase().includes(q) ||
+      t.album.toLowerCase().includes(q)
+  );
+}
+
+/**
+ * Calculate Dell DJ storage breakdown stats
+ */
+export function calculateStorage(tracks: Track[], totalMb: number, freeMb: number): StorageStats {
+  const safeTotalMb = Math.max(1, totalMb);
+  const safeFreeMb = Math.min(safeTotalMb, Math.max(0, freeMb));
+  const usedMb = safeTotalMb - safeFreeMb;
+
+  const audioBytes = tracks.reduce((sum, t) => sum + (t.filesize_bytes || 0), 0);
+  const audioMb = Math.round(audioBytes / (1024 * 1024));
+  const systemMb = 350; // Firmware / OS partition reservation
+
+  const audioPercent = Math.min(100, Math.max(0, (audioMb / safeTotalMb) * 100));
+  const systemPercent = Math.min(100, Math.max(0, (systemMb / safeTotalMb) * 100));
+  const usedPercent = Math.round((usedMb / safeTotalMb) * 100);
+
+  const freeGb = (safeFreeMb / 1024).toFixed(1);
+  const totalGb = (safeTotalMb / 1024).toFixed(1);
+  const hddLabelGb = Math.round(safeTotalMb / 1000);
+
+  return {
+    totalMb: safeTotalMb,
+    freeMb: safeFreeMb,
+    usedMb,
+    audioBytes,
+    audioMb,
+    systemMb,
+    audioPercent,
+    systemPercent,
+    usedPercent,
+    freeGb,
+    totalGb,
+    hddLabelGb,
+  };
+}
+
+/**
+ * Resolve playlist track IDs into Track objects preserving playlist order
+ */
+export function getPlaylistTracks(playlist: Playlist, allTracks: Track[]): Track[] {
+  const trackMap = new Map<number, Track>(allTracks.map(t => [t.id, t]));
+  const result: Track[] = [];
+  for (const id of playlist.track_ids) {
+    const found = trackMap.get(id);
+    if (found) {
+      result.push(found);
+    }
+  }
+  return result;
+}
+
+/**
+ * Convert battery percentage (0-100) into 0-4 LCD battery bar segments
+ */
+export function getBatteryBars(batteryPercent: number): number {
+  if (batteryPercent <= 5) return 0;
+  if (batteryPercent <= 25) return 1;
+  if (batteryPercent <= 50) return 2;
+  if (batteryPercent <= 75) return 3;
+  return 4;
+}
+
+/**
+ * Calculate marquee animation duration in seconds clamped between 8s and 24s
+ */
+export function calculateMarqueeDuration(contentWidth: number): number {
+  return Math.max(8, Math.min(24, Math.round(contentWidth / 22)));
+}
+
+/**
+ * Validates a virtual track metadata payload before uploading
+ */
+export function validateVirtualTrack(track: Partial<Track>): { valid: boolean; errors: string[] } {
+  const errors: string[] = [];
+  if (!track.title || track.title.trim().length === 0) {
+    errors.push('Track title is required');
+  }
+  if (!track.artist || track.artist.trim().length === 0) {
+    errors.push('Artist name is required');
+  }
+  if (track.year !== undefined && (track.year < 1900 || track.year > 2100)) {
+    errors.push('Year must be between 1900 and 2100');
+  }
+  if (track.bitrate_kbps !== undefined && track.bitrate_kbps <= 0) {
+    errors.push('Bitrate must be greater than 0');
+  }
+  return {
+    valid: errors.length === 0,
+    errors,
+  };
+}

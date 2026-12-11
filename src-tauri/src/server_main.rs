@@ -5,6 +5,7 @@ use models::Track;
 use protocol::dell_dj::DjManager;
 use protocol::driver_detector::DriverDetector;
 use protocol::simulator::SIMULATOR;
+#[allow(unused_imports)]
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use tiny_http::{Header, Response, Server, StatusCode};
@@ -309,5 +310,96 @@ fn main() {
                 let _ = request.respond(text_response("Not Found", 404));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::{create_dir_all, File};
+    use std::io::Write;
+
+    #[test]
+    fn test_generate_udev_rules() {
+        let rules = generate_udev_rules();
+        assert!(rules.contains("413c"));
+        assert!(rules.contains("4500"));
+        assert!(rules.contains("4501"));
+        assert!(rules.contains("plugdev"));
+    }
+
+    #[test]
+    fn test_get_mime_extensions() {
+        assert_eq!(get_mime(Path::new("index.html")), "text/html; charset=utf-8");
+        assert_eq!(get_mime(Path::new("style.css")), "text/css");
+        assert_eq!(get_mime(Path::new("app.js")), "application/javascript");
+        assert_eq!(get_mime(Path::new("logo.svg")), "image/svg+xml");
+        assert_eq!(get_mime(Path::new("photo.png")), "image/png");
+        assert_eq!(get_mime(Path::new("favicon.ico")), "image/x-icon");
+        assert_eq!(get_mime(Path::new("data.json")), "application/json");
+        assert_eq!(get_mime(Path::new("song.mp3")), "application/octet-stream");
+        assert_eq!(get_mime(Path::new("no_extension")), "application/octet-stream");
+    }
+
+    #[test]
+    fn test_json_response_headers() {
+        let test_data = serde_json::json!({"status": "ok", "count": 42});
+        let res = json_response(&test_data);
+        assert_eq!(res.status_code().0, 200);
+
+        let headers = res.headers();
+        assert!(headers.iter().any(|h| h.field.equiv("Content-Type") && h.value == "application/json"));
+        assert!(headers.iter().any(|h| h.field.equiv("Access-Control-Allow-Origin") && h.value == "*"));
+    }
+
+    #[test]
+    fn test_text_response_headers_and_status() {
+        let res = text_response("Not Found Error", 404);
+        assert_eq!(res.status_code().0, 404);
+
+        let headers = res.headers();
+        assert!(headers.iter().any(|h| h.field.equiv("Content-Type") && h.value == "text/plain"));
+        assert!(headers.iter().any(|h| h.field.equiv("Access-Control-Allow-Origin") && h.value == "*"));
+    }
+
+    #[test]
+    fn test_empty_options_response() {
+        let res = empty_options_response();
+        assert_eq!(res.status_code().0, 204);
+
+        let headers = res.headers();
+        assert!(headers.iter().any(|h| h.field.equiv("Access-Control-Allow-Origin") && h.value == "*"));
+        assert!(headers.iter().any(|h| h.field.equiv("Access-Control-Allow-Methods") && h.value == "GET, POST, DELETE, OPTIONS"));
+    }
+
+    #[test]
+    fn test_serve_static_file_and_fallback() {
+        let temp_dir = std::env::temp_dir().join("dell_dj_test_dist");
+        create_dir_all(&temp_dir).expect("create temp dir");
+
+        let index_file = temp_dir.join("index.html");
+        let mut f1 = File::create(&index_file).expect("create index.html");
+        f1.write_all(b"<!DOCTYPE html><html><body>Dell DJ</body></html>").expect("write index");
+
+        let css_file = temp_dir.join("style.css");
+        let mut f2 = File::create(&css_file).expect("create style.css");
+        f2.write_all(b"body { background: black; }").expect("write css");
+
+        // 1. Root / should serve index.html
+        let root_res = serve_static("/", &temp_dir);
+        assert!(root_res.is_some());
+
+        // 2. Specific file /style.css
+        let css_res = serve_static("/style.css", &temp_dir);
+        assert!(css_res.is_some());
+
+        // 3. Non-existent path should fallback to index.html (SPA routing)
+        let spa_res = serve_static("/tracks/unknown-page", &temp_dir);
+        assert!(spa_res.is_some());
+
+        // Clean up
+        let _ = std::fs::remove_file(&css_file);
+        let _ = std::fs::remove_file(&index_file);
+        let _ = std::fs::remove_dir(&temp_dir);
     }
 }

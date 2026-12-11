@@ -8,6 +8,7 @@ pub struct SimulatedDj {
     pub tracks: Vec<Track>,
     pub playlists: Vec<Playlist>,
     pub lcd_state: LcdDisplayState,
+    #[allow(dead_code)]
     pub data_dir: PathBuf,
 }
 
@@ -203,3 +204,113 @@ impl SimulatedDj {
 
 pub static SIMULATOR: once_cell::sync::Lazy<Mutex<SimulatedDj>> =
     once_cell::sync::Lazy::new(|| Mutex::new(SimulatedDj::new()));
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_simulator_init() {
+        let sim = SimulatedDj::new();
+        assert_eq!(sim.status.owner_name, "Yuska's DJ");
+        assert_eq!(sim.tracks.len(), 60);
+        assert_eq!(sim.playlists.len(), 2);
+        assert_eq!(sim.status.tracks_count, 60);
+        assert_eq!(sim.status.playlists_count, 2);
+        assert_eq!(sim.status.total_space_mb, 19_073);
+        assert!(sim.status.free_space_mb < 19_073);
+        assert_eq!(sim.lcd_state.screen_mode, "now_playing");
+        assert_eq!(sim.lcd_state.title, "The Blue Channel");
+        assert_eq!(sim.lcd_state.subtitle, "Taking Back Sunday");
+    }
+
+    #[test]
+    fn test_recalculate_space() {
+        let mut sim = SimulatedDj::new();
+        let initial_free = sim.status.free_space_mb;
+
+        // Add dummy track with 100MB
+        sim.tracks.push(Track {
+            id: 9999,
+            title: "Giant Track".to_string(),
+            artist: "Artist".to_string(),
+            album: "Album".to_string(),
+            genre: "Genre".to_string(),
+            year: 2004,
+            track_nr: 1,
+            length_sec: 3600,
+            bitrate_kbps: 320,
+            filesize_bytes: 100 * 1024 * 1024,
+            filename: "giant.mp3".to_string(),
+            codec: "MP3".to_string(),
+        });
+
+        sim.recalculate_space();
+        assert_eq!(sim.status.tracks_count, 61);
+        assert_eq!(sim.status.free_space_mb, initial_free - 100);
+    }
+
+    #[test]
+    fn test_add_track() {
+        let mut sim = SimulatedDj::new();
+        let initial_count = sim.tracks.len();
+        let new_id = sim.next_track_id();
+
+        let track = Track {
+            id: new_id,
+            title: "New Song".to_string(),
+            artist: "New Artist".to_string(),
+            album: "New Album".to_string(),
+            genre: "Indie".to_string(),
+            year: 2004,
+            track_nr: 1,
+            length_sec: 180,
+            bitrate_kbps: 192,
+            filesize_bytes: 4_500_000,
+            filename: "01 - New Song.mp3".to_string(),
+            codec: "MP3".to_string(),
+        };
+
+        sim.add_track(track);
+        assert_eq!(sim.tracks.len(), initial_count + 1);
+        assert_eq!(sim.status.tracks_count, initial_count + 1);
+        assert_eq!(sim.tracks.last().unwrap().id, new_id);
+    }
+
+    #[test]
+    fn test_delete_track_success() {
+        let mut sim = SimulatedDj::new();
+        // Track 1 is in Playlist 1 (vec![1, 2, ...])
+        assert!(sim.playlists[0].track_ids.contains(&1));
+
+        let res = sim.delete_track(1);
+        assert!(res.is_ok());
+        assert_eq!(sim.tracks.len(), 59);
+        assert_eq!(sim.status.tracks_count, 59);
+        // Track 1 must also be removed from playlists
+        assert!(!sim.playlists[0].track_ids.contains(&1));
+    }
+
+    #[test]
+    fn test_delete_track_not_found() {
+        let mut sim = SimulatedDj::new();
+        let res = sim.delete_track(99999);
+        assert!(res.is_err());
+        assert!(res.unwrap_err().contains("Track ID 99999 not found"));
+        assert_eq!(sim.tracks.len(), 60);
+    }
+
+    #[test]
+    fn test_set_owner_name() {
+        let mut sim = SimulatedDj::new();
+        sim.set_owner_name("Alex's Dell DJ");
+        assert_eq!(sim.status.owner_name, "Alex's Dell DJ");
+    }
+
+    #[test]
+    fn test_next_track_id() {
+        let sim = SimulatedDj::new();
+        let next_id = sim.next_track_id();
+        assert_eq!(next_id, 61);
+    }
+}

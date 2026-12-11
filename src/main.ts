@@ -1,187 +1,22 @@
 // Dell Digital Jukebox Manager - Frontend Application
-
-interface Track {
-  id: number;
-  title: string;
-  artist: string;
-  album: string;
-  genre: string;
-  year: number;
-  track_nr: number;
-  length_sec: number;
-  bitrate_kbps: number;
-  filesize_bytes: number;
-  filename: string;
-  codec: string;
-}
-
-interface Playlist {
-  id: number;
-  name: string;
-  track_ids: number[];
-}
-
-interface DeviceStatus {
-  connected: boolean;
-  model_name: string;
-  owner_name: string;
-  firmware_version: string;
-  battery_percent: number;
-  is_charging: boolean;
-  total_space_mb: number;
-  free_space_mb: number;
-  tracks_count: number;
-  playlists_count: number;
-  is_simulated: boolean;
-  connection_mode: string;
-}
-
-interface LcdDisplayState {
-  screen_mode: string;
-  title: string;
-  subtitle: string;
-  detail: string;
-  elapsed_sec: number;
-  total_sec: number;
-  battery_bars: number;
-  is_playing: boolean;
-  volume_level: number;
-  scroll_index: number;
-  menu_items: string[];
-}
-
-interface DriverStatus {
-  os: string;
-  driver_installed: boolean;
-  device_present: boolean;
-  needs_action: boolean;
-  message: string;
-}
-
-// Unified Bridge: Uses window.__TAURI__ if running inside Tauri window,
-// otherwise transparently falls back to our Rust backend HTTP REST API!
-class BackendBridge {
-  private isTauri: boolean;
-
-  constructor() {
-    this.isTauri = typeof (window as any).__TAURI__ !== 'undefined';
-  }
-
-  async getDeviceStatus(): Promise<DeviceStatus> {
-    if (this.isTauri) {
-      return (window as any).__TAURI__.core.invoke('get_device_status', {});
-    }
-    const res = await fetch('/api/status');
-    return res.json();
-  }
-
-  async getTracks(): Promise<Track[]> {
-    if (this.isTauri) {
-      return (window as any).__TAURI__.core.invoke('get_tracks', {});
-    }
-    const res = await fetch('/api/tracks');
-    return res.json();
-  }
-
-  async deleteTrack(id: number): Promise<void> {
-    if (this.isTauri) {
-      return (window as any).__TAURI__.core.invoke('delete_track_file', { trackId: id });
-    }
-    await fetch(`/api/tracks/${id}`, { method: 'DELETE' });
-  }
-
-  async uploadVirtualTrack(track: Partial<Track>): Promise<Track> {
-    const res = await fetch('/api/tracks/upload', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(track),
-    });
-    return res.json();
-  }
-
-  async setOwnerName(newOwner: string): Promise<void> {
-    if (this.isTauri) {
-      return (window as any).__TAURI__.core.invoke('set_device_owner', { ownerName: newOwner });
-    }
-    await fetch('/api/owner', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ owner_name: newOwner }),
-    });
-  }
-
-  async getPlaylists(): Promise<Playlist[]> {
-    if (this.isTauri) {
-      return (window as any).__TAURI__.core.invoke('get_playlists', {});
-    }
-    const res = await fetch('/api/playlists');
-    return res.json();
-  }
-
-  async createPlaylist(name: string, trackIds: number[]): Promise<Playlist> {
-    if (this.isTauri) {
-      return (window as any).__TAURI__.core.invoke('create_new_playlist', { name, trackIds });
-    }
-    const res = await fetch('/api/playlists', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, track_ids: trackIds }),
-    });
-    return res.json();
-  }
-
-  async deletePlaylist(id: number): Promise<void> {
-    if (this.isTauri) {
-      return (window as any).__TAURI__.core.invoke('delete_playlist_by_id', { id });
-    }
-    await fetch(`/api/playlists/${id}`, { method: 'DELETE' });
-  }
-
-  async getLcdDisplay(): Promise<LcdDisplayState> {
-    if (this.isTauri) {
-      return (window as any).__TAURI__.core.invoke('get_lcd_display', {});
-    }
-    const res = await fetch('/api/lcd');
-    return res.json();
-  }
-
-  async controlLcd(action: string, param?: string): Promise<LcdDisplayState> {
-    if (this.isTauri) {
-      return (window as any).__TAURI__.core.invoke('control_lcd', { action, param });
-    }
-    const res = await fetch('/api/lcd/control', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, param }),
-    });
-    return res.json();
-  }
-
-  async getUdevRules(): Promise<string> {
-    if (this.isTauri) {
-      return (window as any).__TAURI__.core.invoke('generate_udev_rules', {});
-    }
-    const res = await fetch('/api/udev');
-    return res.text();
-  }
-
-  async checkDriverStatus(): Promise<DriverStatus> {
-    if (this.isTauri) {
-      return (window as any).__TAURI__.core.invoke('check_driver_status', {});
-    }
-    const res = await fetch('/api/driver/status');
-    return res.json();
-  }
-
-  async installDriver(): Promise<string> {
-    if (this.isTauri) {
-      return (window as any).__TAURI__.core.invoke('install_system_driver', {});
-    }
-    const res = await fetch('/api/driver/install', { method: 'POST' });
-    const data = await res.json();
-    return data.message || 'Driver install command executed';
-  }
-}
+import {
+  formatDuration,
+  formatLcdTime,
+  formatBytes,
+  escapeHtml,
+  filterTracks,
+  calculateStorage,
+  getPlaylistTracks,
+  getBatteryBars,
+  calculateMarqueeDuration,
+  validateVirtualTrack,
+  type Track,
+  type Playlist,
+  type DeviceStatus,
+  type LcdDisplayState,
+  type DriverStatus,
+} from './utils';
+import { BackendBridge } from './bridge';
 
 const bridge = new BackendBridge();
 
@@ -193,30 +28,6 @@ let currentLcdState: LcdDisplayState | null = null;
 let activeTrackIndex: number = 0;
 let playbackInterval: any = null;
 
-// Helpers
-function formatDuration(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
-}
-
-// Authentic Dell DJ LCD time format matching reference photo: 00:00:19 and -00:02:23
-function formatLcdTime(sec: number, isRemaining: boolean = false): string {
-  const safeSec = Math.max(0, Math.floor(sec));
-  const h = Math.floor(safeSec / 3600);
-  const m = Math.floor((safeSec % 3600) / 60);
-  const s = Math.floor(safeSec % 60);
-  const pad = (n: number) => (n < 10 ? '0' : '') + n;
-  const timeStr = `${pad(h)}:${pad(m)}:${pad(s)}`;
-  return isRemaining ? `-${timeStr}` : timeStr;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-// UI Initializer
 async function init() {
   setupEventListeners();
   await refreshDeviceStatus();
@@ -339,44 +150,26 @@ function updateStatusUI(status: DeviceStatus) {
 
 function updateStorageBar() {
   if (!currentStatus) return;
-  const totalMb = currentStatus.total_space_mb;
-  const freeMb = currentStatus.free_space_mb;
-  const usedMb = totalMb - freeMb;
-
-  const audioBytes = currentTracks.reduce((sum, t) => sum + t.filesize_bytes, 0);
-  const audioMb = Math.round(audioBytes / (1024 * 1024));
-  const systemMb = 350;
-
-  const audioPercent = Math.min(100, (audioMb / totalMb) * 100);
-  const systemPercent = Math.min(100, (systemMb / totalMb) * 100);
-  const usedPercent = Math.round((usedMb / totalMb) * 100);
+  const stats = calculateStorage(currentTracks, currentStatus.total_space_mb, currentStatus.free_space_mb);
 
   const barAudio = document.getElementById('bar-audio');
   const barSystem = document.getElementById('bar-system');
   const fractionEl = document.getElementById('storage-fraction');
   const percentEl = document.getElementById('storage-percent');
 
-  if (barAudio) barAudio.style.width = `${audioPercent}%`;
-  if (barSystem) barSystem.style.width = `${systemPercent}%`;
+  if (barAudio) barAudio.style.width = `${stats.audioPercent}%`;
+  if (barSystem) barSystem.style.width = `${stats.systemPercent}%`;
 
-  const freeGb = (freeMb / 1024).toFixed(1);
-  const totalGb = (totalMb / 1024).toFixed(1);
-
-  if (fractionEl) fractionEl.textContent = `${freeGb} GB Free of ${totalGb} GB (${Math.round(totalMb / 1000)} GB HDD)`;
-  if (percentEl) percentEl.textContent = `${usedPercent}% Used`;
+  if (fractionEl) fractionEl.textContent = `${stats.freeGb} GB Free of ${stats.totalGb} GB (${stats.hddLabelGb} GB HDD)`;
+  if (percentEl) percentEl.textContent = `${stats.usedPercent}% Used`;
 }
 
 function renderTracksTable(tracks: Track[]) {
   const tbody = document.getElementById('tracks-table-body');
   if (!tbody) return;
 
-  const query = (document.getElementById('track-search-input') as HTMLInputElement)?.value.toLowerCase() || '';
-
-  const filtered = tracks.filter(t => 
-    t.title.toLowerCase().includes(query) ||
-    t.artist.toLowerCase().includes(query) ||
-    t.album.toLowerCase().includes(query)
-  );
+  const query = (document.getElementById('track-search-input') as HTMLInputElement)?.value || '';
+  const filtered = filterTracks(tracks, query);
 
   if (filtered.length === 0) {
     tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 24px;">No audio tracks found. Drag & drop MP3s to add some!</td></tr>`;
@@ -441,7 +234,7 @@ function setTitleWithScroll(titleEl: HTMLElement | null, text: string) {
       `;
       titleEl.classList.add('is-scrolling');
       const singleWidth = titleEl.scrollWidth / 2;
-      const duration = Math.max(8, Math.min(24, Math.round(singleWidth / 22)));
+      const duration = calculateMarqueeDuration(singleWidth);
       titleEl.style.animationDuration = `${duration}s`;
     }
   });
@@ -1056,12 +849,6 @@ function setupDragAndDrop() {
       alert('Tracks transferred successfully to Dell Digital Jukebox!');
     }, 1200);
   });
-}
-
-function escapeHtml(text: string): string {
-  const div = document.createElement('div');
-  div.innerText = text;
-  return div.innerHTML;
 }
 
 // Start app

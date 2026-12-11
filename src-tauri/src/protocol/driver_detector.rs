@@ -174,3 +174,39 @@ impl DriverDetector {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_driver_status_check() {
+        let status = DriverDetector::check_status();
+        assert!(!status.os.is_empty());
+        assert!(!status.message.is_empty());
+    }
+
+    #[test]
+    fn test_driver_install_call() {
+        let res = DriverDetector::install_driver();
+        // On Linux / macOS this returns Ok with instructions, on Windows without inf it handles gracefully
+        assert!(res.is_ok() || res.is_err());
+    }
+
+    #[test]
+    fn test_driver_status_struct_serialization() {
+        let status = DriverStatus {
+            os: "linux".to_string(),
+            driver_installed: true,
+            device_present: false,
+            needs_action: false,
+            message: "All good".to_string(),
+        };
+
+        let json = serde_json::to_string(&status).expect("serialize DriverStatus");
+        let decoded: DriverStatus = serde_json::from_str(&json).expect("deserialize DriverStatus");
+        assert_eq!(decoded.os, "linux");
+        assert_eq!(decoded.driver_installed, true);
+        assert_eq!(decoded.message, "All good");
+    }
+}

@@ -4,11 +4,16 @@ use id3::{Tag, TagLike};
 use std::path::Path;
 use std::process::Command;
 
+#[allow(dead_code)]
 pub const DELL_VENDOR_ID: u16 = 0x413c;
+#[allow(dead_code)]
 pub const DELL_DJ_1ST_GEN_PID: u16 = 0x4500;
+#[allow(dead_code)]
 pub const DELL_POCKET_DJ_PID: u16 = 0x4501;
 
+#[allow(dead_code)]
 pub const CREATIVE_VENDOR_ID: u16 = 0x041e;
+#[allow(dead_code)]
 pub const CREATIVE_ZEN_XTRA_PID: u16 = 0x4111;
 
 pub struct DjManager;
@@ -396,5 +401,174 @@ impl DjManager {
             filename: "track.mp3".to_string(),
             codec: "MP3".to_string(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn test_get_status_simulation() {
+        let status = DjManager::get_status(true);
+        assert!(status.is_simulated);
+        assert_eq!(status.connected, true);
+        assert_eq!(status.model_name, "Dell Digital Jukebox 20GB (1st Gen)");
+    }
+
+    #[test]
+    fn test_list_tracks_simulation() {
+        let tracks = DjManager::list_tracks(true);
+        assert!(!tracks.is_empty());
+        assert!(tracks.iter().any(|t| t.title == "In the End"));
+    }
+
+    #[test]
+    fn test_playlist_crud_simulation() {
+        let initial_playlists = DjManager::list_playlists(true);
+        let initial_count = initial_playlists.len();
+
+        let created = DjManager::create_playlist("Test Playlist", &[1, 2, 3], true)
+            .expect("failed to create playlist");
+        assert_eq!(created.name, "Test Playlist");
+        assert_eq!(created.track_ids, vec![1, 2, 3]);
+
+        let after_create = DjManager::list_playlists(true);
+        assert_eq!(after_create.len(), initial_count + 1);
+
+        let delete_res = DjManager::delete_playlist(created.id, true);
+        assert!(delete_res.is_ok());
+
+        let after_delete = DjManager::list_playlists(true);
+        assert_eq!(after_delete.len(), initial_count);
+    }
+
+    #[test]
+    fn test_lcd_state_play_pause() {
+        let initial = DjManager::get_lcd_state();
+        let was_playing = initial.is_playing;
+
+        let toggled = DjManager::update_lcd_state("play_pause", None);
+        assert_eq!(toggled.is_playing, !was_playing);
+
+        // Toggle back
+        let restored = DjManager::update_lcd_state("play_pause", None);
+        assert_eq!(restored.is_playing, was_playing);
+    }
+
+    #[test]
+    fn test_lcd_state_select_track() {
+        // Select track 1: "In the End" by "Linkin Park"
+        let state = DjManager::update_lcd_state("select_track", Some("1".to_string()));
+        assert_eq!(state.screen_mode, "now_playing");
+        assert_eq!(state.title, "In the End");
+        assert_eq!(state.subtitle, "Linkin Park");
+        assert_eq!(state.detail, "Hybrid Theory");
+        assert_eq!(state.elapsed_sec, 0);
+        assert_eq!(state.total_sec, 216);
+        assert!(state.is_playing);
+    }
+
+    #[test]
+    fn test_lcd_state_select_track_invalid() {
+        let before = DjManager::get_lcd_state();
+        let state = DjManager::update_lcd_state("select_track", Some("99999".to_string()));
+        assert_eq!(state.title, before.title);
+    }
+
+    #[test]
+    fn test_lcd_state_scroll() {
+        // Reset to 0
+        while DjManager::get_lcd_state().scroll_index > 0 {
+            DjManager::update_lcd_state("scroll_up", None);
+        }
+        assert_eq!(DjManager::get_lcd_state().scroll_index, 0);
+
+        // Scroll up at 0 does nothing
+        let s0 = DjManager::update_lcd_state("scroll_up", None);
+        assert_eq!(s0.scroll_index, 0);
+
+        // Scroll down
+        let s1 = DjManager::update_lcd_state("scroll_down", None);
+        assert_eq!(s1.scroll_index, 1);
+
+        // Scroll up
+        let s2 = DjManager::update_lcd_state("scroll_up", None);
+        assert_eq!(s2.scroll_index, 0);
+    }
+
+    #[test]
+    fn test_lcd_screen_modes() {
+        let m = DjManager::update_lcd_state("menu_mode", None);
+        assert_eq!(m.screen_mode, "menu");
+
+        let s = DjManager::update_lcd_state("status_mode", None);
+        assert_eq!(s.screen_mode, "status");
+
+        let p = DjManager::update_lcd_state("now_playing_mode", None);
+        assert_eq!(p.screen_mode, "now_playing");
+    }
+
+    #[test]
+    fn test_lcd_volume_control() {
+        let state = DjManager::get_lcd_state();
+        let initial_vol = state.volume_level;
+
+        let v_up = DjManager::update_lcd_state("volume_up", None);
+        if initial_vol < 25 {
+            assert_eq!(v_up.volume_level, initial_vol + 1);
+        }
+
+        let v_down = DjManager::update_lcd_state("volume_down", None);
+        assert_eq!(v_down.volume_level, initial_vol);
+    }
+
+    #[test]
+    fn test_lcd_unknown_action() {
+        let before = DjManager::get_lcd_state();
+        let after = DjManager::update_lcd_state("non_existent_action", None);
+        assert_eq!(before.screen_mode, after.screen_mode);
+        assert_eq!(before.volume_level, after.volume_level);
+    }
+
+    #[test]
+    fn test_parse_njb_track_line() {
+        assert!(DjManager::parse_njb_track_line("Some random line with no matching field").is_none());
+        let parsed = DjManager::parse_njb_track_line("Track 1 | Title: My Song | Artist: Me");
+        assert!(parsed.is_some());
+        let track = parsed.unwrap();
+        assert_eq!(track.artist, "Device Track");
+    }
+
+    #[test]
+    fn test_upload_track_missing_file() {
+        let res = DjManager::upload_track("/path/to/definitely/nonexistent/song.mp3", true);
+        assert!(res.is_err());
+        assert!(res.unwrap_err().contains("File does not exist"));
+    }
+
+    #[test]
+    fn test_upload_track_simulation_path() {
+        let temp_dir = std::env::temp_dir();
+        let test_file = temp_dir.join("test_upload_track.mp3");
+        let mut file = std::fs::File::create(&test_file).expect("failed to create temp file");
+        file.write_all(b"ID3 dummy audio content").expect("failed to write temp file");
+
+        let res = DjManager::upload_track(test_file.to_str().unwrap(), true);
+        assert!(res.is_ok());
+        let track = res.unwrap();
+        assert_eq!(track.filename, "test_upload_track.mp3");
+        assert_eq!(track.codec, "MP3");
+
+        let _ = std::fs::remove_file(&test_file);
+    }
+
+    #[test]
+    fn test_set_owner_name_simulation() {
+        let res = DjManager::set_owner_name("Yuska's DJ New", true);
+        assert!(res.is_ok());
+        let status = DjManager::get_status(true);
+        assert_eq!(status.owner_name, "Yuska's DJ New");
     }
 }

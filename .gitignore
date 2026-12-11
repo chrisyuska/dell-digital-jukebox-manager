@@ -24,6 +24,7 @@ perf.data*
 # Node & Frontend
 node_modules/
 dist/
+dist-test/
 dist-ssr/
 .vite/
 npm-debug.log*
