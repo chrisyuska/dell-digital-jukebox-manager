@@ -421,7 +421,7 @@ mod tests {
     fn test_list_tracks_simulation() {
         let tracks = DjManager::list_tracks(true);
         assert!(!tracks.is_empty());
-        assert!(tracks.iter().any(|t| t.title == "In the End"));
+        assert!(tracks.iter().any(|t| t.title == "The Middle"));
     }
 
     #[test]
@@ -459,14 +459,14 @@ mod tests {
 
     #[test]
     fn test_lcd_state_select_track() {
-        // Select track 1: "In the End" by "Linkin Park"
+        // Select track 1: "The Middle" by "Jimmy Eat World"
         let state = DjManager::update_lcd_state("select_track", Some("1".to_string()));
         assert_eq!(state.screen_mode, "now_playing");
-        assert_eq!(state.title, "In the End");
-        assert_eq!(state.subtitle, "Linkin Park");
-        assert_eq!(state.detail, "Hybrid Theory");
+        assert_eq!(state.title, "The Middle");
+        assert_eq!(state.subtitle, "Jimmy Eat World");
+        assert_eq!(state.detail, "Bleed American");
         assert_eq!(state.elapsed_sec, 0);
-        assert_eq!(state.total_sec, 216);
+        assert_eq!(state.total_sec, 166);
         assert!(state.is_playing);
     }
 

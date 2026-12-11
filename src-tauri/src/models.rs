@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn test_transfer_progress_serialization_roundtrip() {
         let progress = TransferProgress {
-            current_file: "01 - In the End.mp3".to_string(),
+            current_file: "01 - The Middle.mp3".to_string(),
             current_track_index: 1,
             total_tracks: 10,
             percent_complete: 25.5,
@@ -170,7 +170,7 @@ mod tests {
         let json = serde_json::to_string(&progress).expect("failed to serialize TransferProgress");
         let deserialized: TransferProgress = serde_json::from_str(&json).expect("failed to deserialize TransferProgress");
 
-        assert_eq!(deserialized.current_file, "01 - In the End.mp3");
+        assert_eq!(deserialized.current_file, "01 - The Middle.mp3");
         assert_eq!(deserialized.current_track_index, 1);
         assert_eq!(deserialized.total_tracks, 10);
         assert!((deserialized.percent_complete - 25.5).abs() < f32::EPSILON);

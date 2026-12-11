@@ -53,16 +53,16 @@ test('filterTracks filters tracks by title, artist, or album', () => {
   const tracks = [
     {
       id: 1,
-      title: 'In the End',
-      artist: 'Linkin Park',
-      album: 'Hybrid Theory',
+      title: 'Sweetness',
+      artist: 'Jimmy Eat World',
+      album: 'Bleed American',
       genre: 'Rock',
-      year: 2000,
+      year: 2001,
       track_nr: 1,
-      length_sec: 216,
+      length_sec: 220,
       bitrate_kbps: 192,
       filesize_bytes: 5_000_000,
-      filename: '01 - In the End.mp3',
+      filename: '01 - Sweetness.mp3',
       codec: 'MP3',
     },
     {
@@ -91,17 +91,15 @@ test('filterTracks filters tracks by title, artist, or album', () => {
   assert.equal(byTitle[0].id, 2);
 
   // Artist match
-  const byArtist = filterTracks(tracks, 'linkin');
-  assert.equal(byArtist.length, 1);
-  assert.equal(byArtist[0].id, 1);
+  const byArtist = filterTracks(tracks, 'jimmy');
+  assert.equal(byArtist.length, 2);
 
   // Album match
   const byAlbum = filterTracks(tracks, 'Bleed');
-  assert.equal(byAlbum.length, 1);
-  assert.equal(byAlbum[0].id, 2);
+  assert.equal(byAlbum.length, 2);
 
   // No match
-  assert.equal(filterTracks(tracks, 'Coldplay').length, 0);
+  assert.equal(filterTracks(tracks, 'Nirvana').length, 0);
 });
 
 test('calculateStorage correctly breaks down audio, system, and free space', () => {

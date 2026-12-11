@@ -21,31 +21,18 @@ impl SimulatedDj {
         let mut initial_tracks = Vec::new();
         
         let popular_songs = [
-            ("In the End", "Linkin Park", "Hybrid Theory", 2000, 216),
             ("The Middle", "Jimmy Eat World", "Bleed American", 2001, 166),
             ("Sweetness", "Jimmy Eat World", "Bleed American", 2001, 220),
             ("Bleed American", "Jimmy Eat World", "Bleed American", 2001, 182),
             ("All the Small Things", "blink-182", "Enema of the State", 1999, 167),
             ("What's My Age Again?", "blink-182", "Enema of the State", 1999, 148),
             ("First Date", "blink-182", "Take Off Your Pants and Jacket", 2001, 171),
-            ("Fat Lip", "Sum 41", "All Killer No Filler", 2001, 178),
-            ("In Too Deep", "Sum 41", "All Killer No Filler", 2001, 207),
             ("Drive", "Incubus", "Make Yourself", 1999, 232),
             ("Wish You Were Here", "Incubus", "Morning View", 2001, 212),
             ("Pardon Me", "Incubus", "Make Yourself", 1999, 223),
-            ("The Zephyr Song", "Red Hot Chili Peppers", "By the Way", 2002, 232),
-            ("By the Way", "Red Hot Chili Peppers", "By the Way", 2002, 217),
-            ("Can't Stop", "Red Hot Chili Peppers", "By the Way", 2002, 269),
             ("Seven Nation Army", "The White Stripes", "Elephant", 2003, 232),
             ("Fell In Love With a Girl", "The White Stripes", "White Blood Cells", 2001, 110),
             ("Hardest Button to Button", "The White Stripes", "Elephant", 2003, 212),
-            ("Clocks", "Coldplay", "A Rush of Blood to the Head", 2002, 307),
-            ("The Scientist", "Coldplay", "A Rush of Blood to the Head", 2002, 309),
-            ("Yellow", "Coldplay", "Parachutes", 2000, 269),
-            ("In My Place", "Coldplay", "A Rush of Blood to the Head", 2002, 228),
-            ("Such Great Heights", "The Postal Service", "Give Up", 2003, 266),
-            ("The District Sleeps Alone Tonight", "The Postal Service", "Give Up", 2003, 284),
-            ("We Will Become Silhouettes", "The Postal Service", "Give Up", 2003, 300),
             ("Float On", "Modest Mouse", "Good News for People Who Love Bad News", 2004, 208),
             ("Ocean Breathes Salty", "Modest Mouse", "Good News for People Who Love Bad News", 2004, 229),
             ("Mr. Brightside", "The Killers", "Hot Fuss", 2004, 222),
@@ -56,11 +43,8 @@ impl SimulatedDj {
             ("Show Me How to Live", "Audioslave", "Audioslave", 2002, 277),
             ("All My Life", "Foo Fighters", "One by One", 2002, 263),
             ("Times Like These", "Foo Fighters", "One by One", 2002, 265),
-            ("Somewhere I Belong", "Linkin Park", "Meteora", 2003, 213),
-            ("Faint", "Linkin Park", "Meteora", 2003, 162),
-            ("Numb", "Linkin Park", "Meteora", 2003, 187),
             ("Cute Without the 'E'", "Taking Back Sunday", "tell all your friends", 2002, 213),
-            // Track 40: Matches the user's authentic Dell DJ reference photo
+            // Track matching user's authentic Dell DJ reference photo
             ("The Blue Channel", "Taking Back Sunday", "tell all your friends", 2002, 162),
             ("Timberwolves at New Jersey", "Taking Back Sunday", "tell all your friends", 2002, 203),
             ("You're So Last Summer", "Taking Back Sunday", "tell all your friends", 2002, 179),
@@ -107,12 +91,17 @@ impl SimulatedDj {
         playlists.push(Playlist {
             id: 1,
             name: "Road Trip 2004".to_string(),
-            track_ids: vec![1, 2, 16, 19, 23, 28, 39, 40, 48, 56],
+            track_ids: vec![1, 2, 4, 7, 10, 13, 15, 18, 23, 24, 32, 40],
         });
+        let tbs_ids: Vec<u32> = initial_tracks
+            .iter()
+            .filter(|t| t.album == "tell all your friends")
+            .map(|t| t.id)
+            .collect();
         playlists.push(Playlist {
             id: 2,
             name: "Tell All Your Friends (Full Album)".to_string(),
-            track_ids: vec![39, 40, 41, 42, 43, 44, 45, 46, 47],
+            track_ids: tbs_ids,
         });
 
         let total_space_mb: u64 = 19_073; // 20GB HDD formatted
@@ -213,9 +202,9 @@ mod tests {
     fn test_simulator_init() {
         let sim = SimulatedDj::new();
         assert_eq!(sim.status.owner_name, "Yuska's DJ");
-        assert_eq!(sim.tracks.len(), 60);
+        assert_eq!(sim.tracks.len(), 44);
         assert_eq!(sim.playlists.len(), 2);
-        assert_eq!(sim.status.tracks_count, 60);
+        assert_eq!(sim.status.tracks_count, 44);
         assert_eq!(sim.status.playlists_count, 2);
         assert_eq!(sim.status.total_space_mb, 19_073);
         assert!(sim.status.free_space_mb < 19_073);
@@ -246,7 +235,7 @@ mod tests {
         });
 
         sim.recalculate_space();
-        assert_eq!(sim.status.tracks_count, 61);
+        assert_eq!(sim.status.tracks_count, 45);
         assert_eq!(sim.status.free_space_mb, initial_free - 100);
     }
 
@@ -285,8 +274,8 @@ mod tests {
 
         let res = sim.delete_track(1);
         assert!(res.is_ok());
-        assert_eq!(sim.tracks.len(), 59);
-        assert_eq!(sim.status.tracks_count, 59);
+        assert_eq!(sim.tracks.len(), 43);
+        assert_eq!(sim.status.tracks_count, 43);
         // Track 1 must also be removed from playlists
         assert!(!sim.playlists[0].track_ids.contains(&1));
     }
@@ -297,7 +286,7 @@ mod tests {
         let res = sim.delete_track(99999);
         assert!(res.is_err());
         assert!(res.unwrap_err().contains("Track ID 99999 not found"));
-        assert_eq!(sim.tracks.len(), 60);
+        assert_eq!(sim.tracks.len(), 44);
     }
 
     #[test]
@@ -311,6 +300,6 @@ mod tests {
     fn test_next_track_id() {
         let sim = SimulatedDj::new();
         let next_id = sim.next_track_id();
-        assert_eq!(next_id, 61);
+        assert_eq!(next_id, 45);
     }
 }
