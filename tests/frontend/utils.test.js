@@ -11,6 +11,7 @@ import {
   getBatteryBars,
   calculateMarqueeDuration,
   validateVirtualTrack,
+  BacklightController,
 } from '../../dist-test/utils.js';
 
 test('formatDuration formats seconds correctly', () => {
@@ -213,4 +214,60 @@ test('validateVirtualTrack validates required fields and value ranges', () => {
   assert.equal(invalidRanges.valid, false);
   assert.ok(invalidRanges.errors.includes('Year must be between 1900 and 2100'));
   assert.ok(invalidRanges.errors.includes('Bitrate must be greater than 0'));
+});
+
+test('BacklightController initializes lit and manages activity timeouts', async () => {
+  const mockClasses = new Set();
+  const mockElement = {
+    classList: {
+      add: (cls) => mockClasses.add(cls),
+      remove: (cls) => mockClasses.delete(cls),
+      contains: (cls) => mockClasses.has(cls),
+    },
+  };
+
+  let stateChangeNotified = null;
+  const ctrl = new BacklightController(30, mockElement, (isLit) => {
+    stateChangeNotified = isLit;
+  });
+
+  assert.equal(ctrl.isBacklightOn(), true);
+  assert.equal(mockClasses.has('backlight-off'), false);
+
+  // Wait for 30ms timeout to fire
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  assert.equal(ctrl.isBacklightOn(), false);
+  assert.equal(mockClasses.has('backlight-off'), true);
+  assert.equal(stateChangeNotified, false);
+
+  // Wake up on activity
+  ctrl.wake();
+  assert.equal(ctrl.isBacklightOn(), true);
+  assert.equal(mockClasses.has('backlight-off'), false);
+  assert.equal(stateChangeNotified, true);
+
+  // Manual turnOff
+  ctrl.turnOff();
+  assert.equal(ctrl.isBacklightOn(), false);
+  assert.equal(mockClasses.has('backlight-off'), true);
+
+  // setChassisElement sync
+  const newClasses = new Set();
+  const newElement = {
+    classList: {
+      add: (cls) => newClasses.add(cls),
+      remove: (cls) => newClasses.delete(cls),
+      contains: (cls) => newClasses.has(cls),
+    },
+  };
+
+  ctrl.setChassisElement(newElement);
+  assert.equal(newClasses.has('backlight-off'), true);
+
+  ctrl.wake();
+  assert.equal(newClasses.has('backlight-off'), false);
+
+  // Clean up
+  ctrl.destroy();
 });

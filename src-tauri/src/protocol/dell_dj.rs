@@ -330,6 +330,11 @@ impl DjManager {
         match action {
             "play_pause" => {
                 sim.lcd_state.is_playing = !sim.lcd_state.is_playing;
+                if let Some(ref elapsed_str) = param {
+                    if let Ok(elapsed) = elapsed_str.parse::<u32>() {
+                        sim.lcd_state.elapsed_sec = elapsed;
+                    }
+                }
             }
             "select_track" => {
                 if let Some(track_id_str) = param {
@@ -452,9 +457,10 @@ mod tests {
         let toggled = DjManager::update_lcd_state("play_pause", None);
         assert_eq!(toggled.is_playing, !was_playing);
 
-        // Toggle back
-        let restored = DjManager::update_lcd_state("play_pause", None);
+        // Toggle back with elapsed position preserved
+        let restored = DjManager::update_lcd_state("play_pause", Some("45".to_string()));
         assert_eq!(restored.is_playing, was_playing);
+        assert_eq!(restored.elapsed_sec, 45);
     }
 
     #[test]

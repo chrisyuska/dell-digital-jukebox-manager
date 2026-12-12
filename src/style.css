@@ -274,6 +274,7 @@ body {
   box-shadow: 0 0 18px var(--lcd-glow), inset 0 0 10px rgba(0, 0, 0, 0.25);
   display: flex;
   flex-direction: column;
+  transition: background 0.4s ease, box-shadow 0.4s ease, color 0.4s ease;
 }
 
 /* Subtle dot-matrix LCD scanline effect */
@@ -315,6 +316,7 @@ body {
   padding: 1px;
   display: flex;
   gap: 1.5px;
+  transition: border-color 0.4s ease;
 }
 
 .bat-pip {
@@ -322,11 +324,13 @@ body {
   height: 4px;
   background-color: var(--lcd-pixel);
   border-radius: 0 1px 1px 0;
+  transition: background-color 0.4s ease;
 }
 
 .bat-seg {
   flex: 1;
   background-color: var(--lcd-pixel);
+  transition: background-color 0.4s ease;
 }
 
 .bat-seg.empty {
@@ -349,6 +353,7 @@ body {
   height: 1px;
   background-color: var(--lcd-pixel);
   margin: 3px 0 2px;
+  transition: background-color 0.4s ease;
 }
 
 .lcd-sub-header {
@@ -371,6 +376,7 @@ body {
   border-radius: 1px;
   line-height: 1;
   letter-spacing: 0.5px;
+  transition: border-color 0.4s ease, color 0.4s ease;
 }
 
 /* LCD Body Stack (Centered 3 Lines) */
@@ -504,6 +510,7 @@ body {
   background-color: var(--lcd-pixel);
   top: 50%;
   transform: translateY(-50%);
+  transition: background-color 0.4s ease;
 }
 
 /* 5x taller (5px) solid black chunk replacing the 1px bar as playback progresses */
@@ -511,7 +518,7 @@ body {
   position: relative;
   height: 5px;
   background-color: var(--lcd-pixel);
-  transition: width 0.2s linear;
+  transition: width 0.2s linear, background-color 0.4s ease;
   z-index: 1;
 }
 
@@ -664,7 +671,7 @@ body {
     0 0 3px rgba(0, 180, 255, 0.95),
     inset 0 1px 2px rgba(255, 255, 255, 0.6),
     inset 0 -1px 2px rgba(0, 0, 0, 0.35);
-  transition: all 0.1s;
+  transition: border-color 0.4s ease, box-shadow 0.4s ease, transform 0.1s;
 }
 
 .dj-round-btn:hover {
@@ -686,12 +693,14 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: color 0.4s ease;
   /* Well-defined crisp icon with no fuzzy glow */
 }
 
 .hw-icon-back svg, .hw-icon-home svg {
   display: block;
   fill: #00d2ff;
+  transition: fill 0.4s ease;
 }
 
 /* Oval Roller Pod Mound - Gentle-sloping rounded hill with clearly visible specular peak and seamless fade */
@@ -754,6 +763,7 @@ body {
   background: rgba(18, 154, 247, 0.4);
   filter: blur(1px);
   pointer-events: none;
+  transition: opacity 0.4s ease;
 }
 .roller-barrel-well::before { left: 0px; }
 .roller-barrel-well::after { right: 0px; }
@@ -834,7 +844,7 @@ body {
     0 0 3px rgba(0, 180, 255, 0.95),
     inset 0 1px 2px rgba(255, 255, 255, 0.6),
     inset 0 -1px 2px rgba(0, 0, 0, 0.35);
-  transition: all 0.1s;
+  transition: border-color 0.4s ease, box-shadow 0.4s ease, transform 0.1s;
   padding: 0;
   outline: none;
 }
@@ -872,6 +882,78 @@ body {
   box-shadow: 
     0 0 6px rgba(0, 170, 255, 0.7),
     inset 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+/* ==========================================================================
+   Backlight Inactivity Timeout Mode (Authentic Unlit Reflective LCD)
+   Times out after 15 seconds of inactivity.
+   ========================================================================== */
+.backlight-off {
+  --lcd-pixel: #141b16;
+  --lcd-pixel-dim: #2a352d;
+}
+
+.backlight-off .lcd-screen {
+  background: linear-gradient(180deg, #95a398 0%, #89988d 50%, #7d8c82 100%);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.5), inset 0 0 10px rgba(0, 0, 0, 0.2);
+  color: var(--lcd-pixel);
+}
+
+.backlight-off .lcd-screen::before {
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(18, 25, 20, 0.08),
+    rgba(18, 25, 20, 0.08) 1px,
+    transparent 1px,
+    transparent 2px
+  );
+}
+
+.backlight-off .dj-round-btn {
+  border-color: #657282;
+  box-shadow: 
+    inset 0 1px 2px rgba(255, 255, 255, 0.5),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.45),
+    0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.backlight-off .dj-round-btn:hover {
+  border-color: #7b8898;
+  box-shadow: 
+    inset 0 1px 2px rgba(255, 255, 255, 0.65),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.45),
+    0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.backlight-off .hw-icon-back,
+.backlight-off .hw-icon-home {
+  color: #3b4654;
+}
+
+.backlight-off .hw-icon-back svg,
+.backlight-off .hw-icon-home svg {
+  fill: #3b4654;
+}
+
+.backlight-off .dj-pill-btn {
+  border-color: #657282;
+  box-shadow: 
+    inset 0 1px 2px rgba(255, 255, 255, 0.5),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.45),
+    0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.backlight-off .dj-pill-btn:hover {
+  border-color: #7b8898;
+  box-shadow: 
+    inset 0 1px 2px rgba(255, 255, 255, 0.65),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.45),
+    0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.backlight-off .roller-barrel-well::before,
+.backlight-off .roller-barrel-well::after {
+  opacity: 0;
 }
 
 /* Hardware Info Card */

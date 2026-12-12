@@ -223,3 +223,87 @@ export function validateVirtualTrack(track: Partial<Track>): { valid: boolean; e
     errors,
   };
 }
+
+/**
+ * BacklightController manages the activity timeout (default 15s) for the Dell DJ
+ * screen and button backlights.
+ */
+export class BacklightController {
+  private timeoutMs: number;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private chassisEl: HTMLElement | null = null;
+  private isLit: boolean = true;
+  private onStateChange?: (isLit: boolean) => void;
+
+  constructor(
+    timeoutMs: number = 15000,
+    chassisEl: HTMLElement | null = null,
+    onStateChange?: (isLit: boolean) => void
+  ) {
+    this.timeoutMs = timeoutMs;
+    this.chassisEl = chassisEl;
+    this.onStateChange = onStateChange;
+    this.resetTimer();
+  }
+
+  public wake(): void {
+    if (!this.isLit) {
+      this.isLit = true;
+      if (this.chassisEl) {
+        this.chassisEl.classList.remove('backlight-off');
+      }
+      if (this.onStateChange) {
+        this.onStateChange(true);
+      }
+    }
+    this.resetTimer();
+  }
+
+  public turnOff(): void {
+    if (this.isLit) {
+      this.isLit = false;
+      if (this.chassisEl) {
+        this.chassisEl.classList.add('backlight-off');
+      }
+      if (this.onStateChange) {
+        this.onStateChange(false);
+      }
+    }
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+
+  public resetTimer(): void {
+    if (this.timer) {
+      clearTimeout(this.timer);
+    }
+    this.timer = setTimeout(() => {
+      this.turnOff();
+    }, this.timeoutMs);
+  }
+
+  public isBacklightOn(): boolean {
+    return this.isLit;
+  }
+
+  public setChassisElement(el: HTMLElement | null): void {
+    this.chassisEl = el;
+    if (this.chassisEl) {
+      if (this.isLit) {
+        this.chassisEl.classList.remove('backlight-off');
+      } else {
+        this.chassisEl.classList.add('backlight-off');
+      }
+    }
+  }
+
+  public destroy(): void {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+}
+

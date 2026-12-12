@@ -10,6 +10,7 @@ import {
   getBatteryBars,
   calculateMarqueeDuration,
   validateVirtualTrack,
+  BacklightController,
   type Track,
   type Playlist,
   type DeviceStatus,
@@ -27,6 +28,7 @@ let currentStatus: DeviceStatus | null = null;
 let currentLcdState: LcdDisplayState | null = null;
 let activeTrackIndex: number = 0;
 let playbackInterval: any = null;
+let backlight: BacklightController | null = null;
 
 async function init() {
   setupEventListeners();
@@ -343,8 +345,22 @@ function startPlaybackTicker() {
   }, 1000);
 }
 
+async function togglePlayPause() {
+  backlight?.wake();
+  const prevElapsed = currentLcdState ? currentLcdState.elapsed_sec : 0;
+  const newState = await bridge.controlLcd('play_pause', prevElapsed.toString());
+  if (newState) {
+    if (prevElapsed > 0 && newState.elapsed_sec === 0) {
+      newState.elapsed_sec = prevElapsed;
+    }
+    currentLcdState = newState;
+    renderLcd(currentLcdState);
+  }
+}
+
 // Global actions exposed to HTML onclick
 (window as any).playTrackOnDj = async (trackId: number) => {
+  backlight?.wake();
   const track = currentTracks.find(t => t.id === trackId);
   if (track) {
     activeTrackIndex = currentTracks.indexOf(track);
@@ -377,6 +393,7 @@ function startPlaybackTicker() {
 };
 
 (window as any).nextTrack = async () => {
+  backlight?.wake();
   if (currentTracks.length === 0) return;
   activeTrackIndex = (activeTrackIndex + 1) % currentTracks.length;
   const nextTrack = currentTracks[activeTrackIndex];
@@ -387,6 +404,7 @@ function startPlaybackTicker() {
 };
 
 (window as any).prevTrack = async () => {
+  backlight?.wake();
   if (currentTracks.length === 0) return;
   activeTrackIndex = (activeTrackIndex - 1 + currentTracks.length) % currentTracks.length;
   const prevTrack = currentTracks[activeTrackIndex];
@@ -420,8 +438,7 @@ function setupEventListeners() {
 
   // Hardware Physical Buttons
   document.getElementById('hw-btn-play')?.addEventListener('click', async () => {
-    currentLcdState = await bridge.controlLcd('play_pause');
-    renderLcd(currentLcdState);
+    await togglePlayPause();
   });
 
   document.getElementById('hw-btn-next')?.addEventListener('click', () => {
@@ -444,6 +461,9 @@ function setupEventListeners() {
 
   // The Iconic Dell DJ Roller Barrel Scrolling & Tactile Controller
   setupScrollWheelController();
+
+  // Dell DJ 15-second Backlight Inactivity Controller
+  setupBacklightController();
 
   // Dismiss Alert Banner
   document.getElementById('btn-dismiss-alert')?.addEventListener('click', () => {
@@ -629,6 +649,7 @@ function setupScrollWheelController() {
   };
 
   const handleStep = async (direction: 'up' | 'down') => {
+    backlight?.wake();
     audio.playDetentClick();
 
     if (currentLcdState?.screen_mode === 'now_playing') {
@@ -649,6 +670,7 @@ function setupScrollWheelController() {
 
   // 1. Mouse Wheel Scrolling
   barrel.addEventListener('wheel', async (e: WheelEvent) => {
+    backlight?.wake();
     e.preventDefault();
     const delta = Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 40);
     updateVisualPosition(delta);
@@ -709,6 +731,7 @@ function setupScrollWheelController() {
 
   // 3. Click Select / Play/Pause
   barrel.addEventListener('click', async () => {
+    backlight?.wake();
     if (hasMoved) {
       // User was dragging to roll; do not trigger click action
       return;
@@ -717,14 +740,15 @@ function setupScrollWheelController() {
 
     if (currentLcdState?.screen_mode === 'menu') {
       currentLcdState = await bridge.controlLcd('now_playing_mode');
+      renderLcd(currentLcdState);
     } else {
-      currentLcdState = await bridge.controlLcd('play_pause');
+      await togglePlayPause();
     }
-    renderLcd(currentLcdState);
   });
 
   // 4. Keyboard Navigation (Arrow Keys + Enter/Space)
   barrel.addEventListener('keydown', async (e: KeyboardEvent) => {
+    backlight?.wake();
     if (e.key === 'ArrowUp') {
       e.preventDefault();
       updateVisualPosition(-18);
@@ -738,11 +762,24 @@ function setupScrollWheelController() {
       audio.playPressClick();
       if (currentLcdState?.screen_mode === 'menu') {
         currentLcdState = await bridge.controlLcd('now_playing_mode');
+        renderLcd(currentLcdState);
       } else {
-        currentLcdState = await bridge.controlLcd('play_pause');
+        await togglePlayPause();
       }
-      renderLcd(currentLcdState);
     }
+  });
+}
+
+function setupBacklightController() {
+  const chassis = document.getElementById('dj-hardware-chassis');
+  backlight = new BacklightController(15000, chassis);
+
+  // Only wake the backlight on clicking one of the 5 hardware buttons
+  const buttonIds = ['hw-btn-back', 'hw-btn-home', 'hw-btn-prev', 'hw-btn-play', 'hw-btn-next'];
+  buttonIds.forEach(id => {
+    document.getElementById(id)?.addEventListener('click', () => {
+      backlight?.wake();
+    });
   });
 }
 
