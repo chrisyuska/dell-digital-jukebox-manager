@@ -1,6 +1,6 @@
+use crate::protocol::hidden_command;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::process::Command;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DriverStatus {
@@ -57,7 +57,7 @@ impl DriverDetector {
             }
         "#;
 
-        if let Ok(output) = Command::new("powershell")
+        if let Ok(output) = hidden_command("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", check_cmd])
             .output()
         {
@@ -86,7 +86,7 @@ impl DriverDetector {
         }
 
         // Check if driver is already staged in Windows Driver Store (even if device not plugged in yet)
-        let is_staged = if let Ok(output) = Command::new("pnputil").arg("/enum-drivers").output() {
+        let is_staged = if let Ok(output) = hidden_command("pnputil").arg("/enum-drivers").output() {
             let stdout = String::from_utf8_lossy(&output.stdout);
             stdout.contains("dell_dj_winusb.inf") || stdout.contains("Dell Digital Jukebox")
         } else {
@@ -115,7 +115,7 @@ impl DriverDetector {
     #[cfg(target_os = "linux")]
     fn check_linux() -> DriverStatus {
         let rule_exists = Path::new("/etc/udev/rules.d/60-dell-dj.rules").exists();
-        let libnjb_exists = Command::new("which")
+        let libnjb_exists = hidden_command("which")
             .arg("njb-ping")
             .output()
             .map(|o| o.status.success())
@@ -159,7 +159,7 @@ impl DriverDetector {
                 abs_path.display()
             );
 
-            let status = Command::new("powershell")
+            let status = hidden_command("powershell")
                 .args(["-NoProfile", "-Command", &script])
                 .status()
                 .map_err(|e| format!("Failed to launch driver installer: {}", e))?;

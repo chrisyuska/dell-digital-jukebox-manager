@@ -46,7 +46,10 @@ async function init() {
   setInterval(refreshDriverStatus, 10000);
 }
 
+let isRefreshingDriver = false;
 async function refreshDriverStatus() {
+  if (isRefreshingDriver) return;
+  isRefreshingDriver = true;
   try {
     const driver = await bridge.checkDriverStatus();
     const banner = document.getElementById('driver-alert-banner');
@@ -74,16 +77,23 @@ async function refreshDriverStatus() {
     }
   } catch (err) {
     console.debug('Driver status query skipped:', err);
+  } finally {
+    isRefreshingDriver = false;
   }
 }
 
 // Refresh Data Functions
+let isRefreshingStatus = false;
 async function refreshDeviceStatus() {
+  if (isRefreshingStatus) return;
+  isRefreshingStatus = true;
   try {
     currentStatus = await bridge.getDeviceStatus();
     updateStatusUI(currentStatus);
   } catch (err) {
     console.error('Failed to get status:', err);
+  } finally {
+    isRefreshingStatus = false;
   }
 }
 

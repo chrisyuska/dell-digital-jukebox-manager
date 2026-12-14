@@ -1,8 +1,8 @@
 use crate::models::{DeviceStatus, LcdDisplayState, Playlist, Track};
+use crate::protocol::hidden_command;
 use crate::protocol::simulator::SIMULATOR;
 use id3::{Tag, TagLike};
 use std::path::Path;
-use std::process::Command;
 
 #[allow(dead_code)]
 pub const DELL_VENDOR_ID: u16 = 0x413c;
@@ -39,7 +39,8 @@ impl DjManager {
         }
 
         // Secondary check via lsusb command on Linux
-        if let Ok(output) = Command::new("lsusb").output() {
+        #[cfg(target_os = "linux")]
+        if let Ok(output) = hidden_command("lsusb").output() {
             let stdout = String::from_utf8_lossy(&output.stdout);
             if stdout.contains("413c:4500") || stdout.contains("413c:4501") || stdout.contains("Dell Computer") {
                 return true;
@@ -51,11 +52,18 @@ impl DjManager {
 
     /// Checks if host has `libnjb-tools` installed
     pub fn has_system_libnjb() -> bool {
-        Command::new("which")
-            .arg("njb-ping")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+        #[cfg(target_os = "windows")]
+        {
+            false
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            hidden_command("which")
+                .arg("njb-ping")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        }
     }
 
     /// Get current device status (either physical hardware or simulated)
@@ -80,11 +88,13 @@ impl DjManager {
             };
 
             // If libnjb-tools is installed, query njb-ping & njb-owner
-            if let Ok(owner_out) = Command::new("njb-owner").output() {
-                if owner_out.status.success() {
-                    let out_str = String::from_utf8_lossy(&owner_out.stdout);
-                    if let Some(line) = out_str.lines().find(|l| l.contains("Owner:")) {
-                        status.owner_name = line.replace("Owner:", "").trim().to_string();
+            if Self::has_system_libnjb() {
+                if let Ok(owner_out) = hidden_command("njb-owner").output() {
+                    if owner_out.status.success() {
+                        let out_str = String::from_utf8_lossy(&owner_out.stdout);
+                        if let Some(line) = out_str.lines().find(|l| l.contains("Owner:")) {
+                            status.owner_name = line.replace("Owner:", "").trim().to_string();
+                        }
                     }
                 }
             }
@@ -103,7 +113,7 @@ impl DjManager {
 
         if hardware_connected && !force_simulation && Self::has_system_libnjb() {
             let mut tracks = Vec::new();
-            if let Ok(output) = Command::new("njb-tracks").output() {
+            if let Ok(output) = hidden_command("njb-tracks").output() {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 // Parse njb-tracks output format
                 // Typical format: ID: 123 | Title: ... | Artist: ...
@@ -191,7 +201,7 @@ impl DjManager {
         if hardware_connected && !force_simulation && Self::has_system_libnjb() {
             // Run njb-sendtr:
             // njb-sendtr -t "Title" -a "Artist" -l "Album" -g "Genre" -y "Year" -n "TrackNr" filepath
-            let status = Command::new("njb-sendtr")
+            let status = hidden_command("njb-sendtr")
                 .arg("-t")
                 .arg(&title)
                 .arg("-a")
@@ -254,7 +264,7 @@ impl DjManager {
         let hardware_connected = Self::is_hardware_connected();
 
         if hardware_connected && !force_simulation && Self::has_system_libnjb() {
-            let status = Command::new("njb-delfile")
+            let status = hidden_command("njb-delfile")
                 .arg(track_id.to_string())
                 .status()
                 .map_err(|e| format!("Failed to run njb-delfile: {}", e))?;
@@ -274,7 +284,7 @@ impl DjManager {
         let hardware_connected = Self::is_hardware_connected();
 
         if hardware_connected && !force_simulation && Self::has_system_libnjb() {
-            let status = Command::new("njb-owner")
+            let status = hidden_command("njb-owner")
                 .arg(new_name)
                 .status()
                 .map_err(|e| format!("Failed to set owner on hardware: {}", e))?;

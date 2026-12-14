@@ -1,3 +1,17 @@
 pub mod dell_dj;
 pub mod driver_detector;
 pub mod simulator;
+
+/// Creates a `std::process::Command` that suppresses console windows on Windows
+/// (`CREATE_NO_WINDOW = 0x08000000`).
+pub fn hidden_command(program: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
