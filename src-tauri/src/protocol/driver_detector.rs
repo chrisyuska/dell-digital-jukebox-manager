@@ -141,10 +141,18 @@ impl DriverDetector {
     pub fn install_driver() -> Result<String, String> {
         #[cfg(target_os = "windows")]
         {
-            // Execute pnputil /add-driver with elevation via PowerShell Start-Process
-            let inf_path = Path::new("drivers").join("dell_dj_winusb.inf");
-            let abs_path = std::fs::canonicalize(&inf_path)
-                .map_err(|e| format!("INF file not found: {}", e))?;
+            // Use local drivers/dell_dj_winusb.inf if present, otherwise materialize embedded INF to temp dir
+            let local_inf = Path::new("drivers").join("dell_dj_winusb.inf");
+            let abs_path = if local_inf.exists() {
+                std::fs::canonicalize(&local_inf)
+                    .map_err(|e| format!("INF file not found: {}", e))?
+            } else {
+                let embedded_inf = include_str!("../../../drivers/dell_dj_winusb.inf");
+                let temp_inf = std::env::temp_dir().join("dell_dj_winusb.inf");
+                std::fs::write(&temp_inf, embedded_inf)
+                    .map_err(|e| format!("Failed to write temporary INF file: {}", e))?;
+                temp_inf
+            };
 
             let script = format!(
                 "Start-Process pnputil -ArgumentList '/add-driver \"{}\" /install' -Verb RunAs -Wait",
