@@ -35,8 +35,6 @@ lerna-debug.log*
 
 # Tauri
 src-tauri/gen/
-src-tauri/icons/icon.ico
-src-tauri/icons/icon.icns
 
 # Environment & local settings
 .env
