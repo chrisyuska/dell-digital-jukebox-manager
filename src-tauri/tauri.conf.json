@@ -28,7 +28,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "category": "AudioVideo",
+    "category": "Music",
     "shortDescription": "Music Manager for 1st Gen Dell Digital Jukebox",
     "longDescription": "A cross-platform music manager for the 1st-generation Dell Digital Jukebox (Dell DJ 15 / DJ 20) with interactive hardware simulation and music library sync.",
     "icon": [
