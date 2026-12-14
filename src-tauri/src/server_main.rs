@@ -125,7 +125,7 @@ fn main() {
     let port = std::env::var("PORT").unwrap_or_else(|_| "5174".to_string());
     let addr = format!("0.0.0.0:{}", port);
     println!("=======================================================");
-    println!("   Dell Digital Jukebox (1st Gen) Modern Manager");
+    println!("   Dell Digital Jukebox (1st Gen) Music Manager");
     println!("=======================================================");
     println!("Starting server on http://{}", addr);
 

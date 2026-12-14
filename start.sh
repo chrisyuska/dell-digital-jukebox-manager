@@ -5,7 +5,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 cd "$DIR"
 
 echo "======================================================="
-echo "   Dell Digital Jukebox (1st Gen) Modern Manager"
+echo "   Dell Digital Jukebox (1st Gen) Music Manager"
 echo "======================================================="
 
 # Build frontend web assets

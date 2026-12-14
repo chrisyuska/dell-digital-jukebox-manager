@@ -1,7 +1,7 @@
 [package]
 name = "dell-dj-manager"
 version = "1.0.0"
-description = "Modern Manager for 1st Gen Dell Digital Jukebox"
+description = "Music Manager for 1st Gen Dell Digital Jukebox"
 authors = ["yuska"]
 edition = "2021"
 

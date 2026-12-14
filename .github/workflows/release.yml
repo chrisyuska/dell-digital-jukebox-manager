@@ -93,9 +93,9 @@ jobs:
           releaseName: 'Dell Digital Jukebox Manager v__VERSION__'
           releaseBody: |
             ## Dell Digital Jukebox Manager v__VERSION__
-            
-            Modern manager for the 1st Generation Dell Digital Jukebox (Dell DJ 15 / DJ 20).
-            
+
+            Music manager for the 1st Generation Dell Digital Jukebox (Dell DJ 15 / DJ 20).
+
             ### Included Packages:
             - **Windows**: `.msi` and `.exe` (NSIS installer)
             - **Debian / Ubuntu**: `.deb` package and `.AppImage`
