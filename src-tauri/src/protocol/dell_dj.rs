@@ -56,9 +56,9 @@ impl DjManager {
         {
             let check_cmd = r#"
                 $devs = @(
-                    Get-PnpDevice -InstanceId "USB\VID_413C&PID_4500*" -ErrorAction SilentlyContinue
-                    Get-PnpDevice -InstanceId "USB\VID_413C&PID_4501*" -ErrorAction SilentlyContinue
-                    Get-PnpDevice -InstanceId "USB\VID_041E&PID_4111*" -ErrorAction SilentlyContinue
+                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_413C&PID_4500*" -ErrorAction SilentlyContinue
+                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_413C&PID_4501*" -ErrorAction SilentlyContinue
+                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_041E&PID_4111*" -ErrorAction SilentlyContinue
                 ) | Where-Object { $_ -ne $null }
                 if ($devs.Count -gt 0) { Write-Output "FOUND" }
             "#;

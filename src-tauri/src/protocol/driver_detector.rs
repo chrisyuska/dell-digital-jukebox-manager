@@ -43,13 +43,13 @@ impl DriverDetector {
         // Query via PowerShell Get-PnpDevice
         let check_cmd = r#"
             $devs = @(
-                Get-PnpDevice -InstanceId "USB\VID_413C&PID_4500*" -ErrorAction SilentlyContinue
-                Get-PnpDevice -InstanceId "USB\VID_413C&PID_4501*" -ErrorAction SilentlyContinue
-                Get-PnpDevice -InstanceId "USB\VID_041E&PID_4111*" -ErrorAction SilentlyContinue
+                Get-PnpDevice -PresentOnly -InstanceId "USB\VID_413C&PID_4500*" -ErrorAction SilentlyContinue
+                Get-PnpDevice -PresentOnly -InstanceId "USB\VID_413C&PID_4501*" -ErrorAction SilentlyContinue
+                Get-PnpDevice -PresentOnly -InstanceId "USB\VID_041E&PID_4111*" -ErrorAction SilentlyContinue
             ) | Where-Object { $_ -ne $null }
             if ($devs.Count -eq 0) {
                 Write-Output "DEVICE_NOT_CONNECTED"
-            } elseif ($devs | Where-Object { $_.Status -eq "OK" -and $_.Service -eq "WinUSB" }) {
+            } elseif ($devs | Where-Object { $_.Status -eq "OK" -and ($_.Service -eq "WinUSB" -or $_.Service -eq "libusbK" -or $_.Service -eq "libusb0") }) {
                 Write-Output "DRIVER_OK"
             } else {
                 Write-Output "DRIVER_MISSING"
@@ -154,7 +154,7 @@ impl DriverDetector {
             };
 
             let script = format!(
-                "Start-Process pnputil -ArgumentList '/add-driver \"{}\" /install' -Verb RunAs -Wait",
+                "$p = Start-Process pnputil -ArgumentList '/add-driver \"{}\" /install' -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
                 abs_path.display()
             );
 
@@ -163,10 +163,15 @@ impl DriverDetector {
                 .status()
                 .map_err(|e| format!("Failed to launch driver installer: {}", e))?;
 
-            if status.success() {
+            let code = status.code().unwrap_or(-1);
+            // 0 = success, 259 = already installed/no better match, 3010 = success (reboot may be required)
+            if status.success() || code == 259 || code == 3010 {
                 Ok("Windows WinUSB driver installed successfully!".to_string())
             } else {
-                Err("Driver installation was cancelled or failed".to_string())
+                Err(format!(
+                    "Driver installation failed (pnputil exit code {}). If Windows blocked the unsigned INF, use Zadig to install WinUSB for your Dell DJ.",
+                    code
+                ))
             }
         }
 

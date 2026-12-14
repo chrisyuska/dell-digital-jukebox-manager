@@ -30,6 +30,29 @@ let activeTrackIndex: number = 0;
 let playbackInterval: any = null;
 let backlight: BacklightController | null = null;
 
+function showToast(message: string, type: 'info' | 'success' | 'error' = 'info', durationMs: number = 5000) {
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+
+  const toast = document.createElement('div');
+  toast.className = `app-toast toast-${type}`;
+  toast.innerHTML = `
+    <span>${escapeHtml(message)}</span>
+    <button class="app-toast-close" aria-label="Dismiss">&times;</button>
+  `;
+
+  const remove = () => {
+    if (toast.parentElement) toast.remove();
+  };
+
+  toast.querySelector('.app-toast-close')?.addEventListener('click', remove);
+  container.appendChild(toast);
+
+  if (durationMs > 0) {
+    setTimeout(remove, durationMs);
+  }
+}
+
 async function init() {
   setupEventListeners();
   await refreshDeviceStatus();
@@ -386,7 +409,7 @@ async function togglePlayPause() {
       await refreshTracks();
       await refreshDeviceStatus();
     } catch (err) {
-      alert(`Failed to delete track: ${err}`);
+      showToast(`Failed to delete track: ${err}`, 'error');
     }
   }
 };
@@ -397,7 +420,7 @@ async function togglePlayPause() {
       await bridge.deletePlaylist(playlistId);
       await refreshPlaylists();
     } catch (err) {
-      alert(`Failed to delete playlist: ${err}`);
+      showToast(`Failed to delete playlist: ${err}`, 'error');
     }
   }
 };
@@ -495,10 +518,10 @@ function setupEventListeners() {
         btn.textContent = 'Installing...';
       }
       const msg = await bridge.installDriver();
-      alert(msg);
+      showToast(msg, 'success');
       await refreshDriverStatus();
     } catch (err) {
-      alert(`Driver installation error: ${err}`);
+      showToast(`Driver installation error: ${err}`, 'error', 8000);
     } finally {
       if (btn) {
         btn.disabled = false;
@@ -520,7 +543,7 @@ function setupEventListeners() {
     const input = document.getElementById('input-owner-name') as HTMLInputElement;
     if (input && input.value.trim()) {
       await bridge.setOwnerName(input.value.trim());
-      alert(`Owner string updated on Dell DJ to: "${input.value.trim()}"`);
+      showToast(`Owner string updated on Dell DJ to: "${input.value.trim()}"`, 'success');
       await refreshDeviceStatus();
     }
   });
@@ -539,7 +562,7 @@ function setupEventListeners() {
     const code = document.getElementById('udev-code-block')?.innerText;
     if (code) {
       navigator.clipboard.writeText(code);
-      alert('Udev rules copied to clipboard!');
+      showToast('Udev rules copied to clipboard!', 'success');
     }
   });
 
@@ -575,7 +598,7 @@ function setupEventListeners() {
   });
 
   document.getElementById('btn-execute-sync')?.addEventListener('click', async () => {
-    alert('Synchronization complete! All new tracks have been added to your Dell Digital Jukebox.');
+    showToast('Synchronization complete! All new tracks have been added to your Dell Digital Jukebox.', 'success');
   });
 }
 
@@ -836,7 +859,7 @@ function setupDragAndDrop() {
     });
 
     if (pendingFiles.length === 0) {
-      alert('Please drop MP3, WMA, or WAV audio files.');
+      showToast('Please drop MP3, WMA, or WAV audio files.', 'error');
       return;
     }
 
@@ -893,7 +916,7 @@ function setupDragAndDrop() {
     setTimeout(async () => {
       currentLcdState = await bridge.controlLcd('now_playing_mode');
       renderLcd(currentLcdState);
-      alert('Tracks transferred successfully to Dell Digital Jukebox!');
+      showToast('Tracks transferred successfully to Dell Digital Jukebox!', 'success');
     }, 1200);
   });
 }
