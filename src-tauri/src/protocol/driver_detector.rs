@@ -42,18 +42,17 @@ impl DriverDetector {
         // 1. Check if device is present in Windows PnP device list
         // Query via PowerShell Get-PnpDevice
         let check_cmd = r#"
-            $dev = Get-PnpDevice -InstanceId "USB\VID_413C&PID_4500*" -ErrorAction SilentlyContinue
-            if ($null -eq $dev) {
-                $dev = Get-PnpDevice -InstanceId "USB\VID_413C&PID_4501*" -ErrorAction SilentlyContinue
-            }
-            if ($null -eq $dev) {
+            $devs = @(
+                Get-PnpDevice -InstanceId "USB\VID_413C&PID_4500*" -ErrorAction SilentlyContinue
+                Get-PnpDevice -InstanceId "USB\VID_413C&PID_4501*" -ErrorAction SilentlyContinue
+                Get-PnpDevice -InstanceId "USB\VID_041E&PID_4111*" -ErrorAction SilentlyContinue
+            ) | Where-Object { $_ -ne $null }
+            if ($devs.Count -eq 0) {
                 Write-Output "DEVICE_NOT_CONNECTED"
+            } elseif ($devs | Where-Object { $_.Status -eq "OK" -and $_.Service -eq "WinUSB" }) {
+                Write-Output "DRIVER_OK"
             } else {
-                if ($dev.Status -eq "OK" -and $dev.Service -eq "WinUSB") {
-                    Write-Output "DRIVER_OK"
-                } else {
-                    Write-Output "DRIVER_MISSING"
-                }
+                Write-Output "DRIVER_MISSING"
             }
         "#;
 

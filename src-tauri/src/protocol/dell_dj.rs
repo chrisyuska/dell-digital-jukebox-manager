@@ -42,8 +42,33 @@ impl DjManager {
         #[cfg(target_os = "linux")]
         if let Ok(output) = hidden_command("lsusb").output() {
             let stdout = String::from_utf8_lossy(&output.stdout);
-            if stdout.contains("413c:4500") || stdout.contains("413c:4501") || stdout.contains("Dell Computer") {
+            if stdout.contains("413c:4500")
+                || stdout.contains("413c:4501")
+                || stdout.contains("041e:4111")
+                || stdout.contains("Dell Computer")
+            {
                 return true;
+            }
+        }
+
+        // Secondary check via Windows PnP when WinUSB is not yet bound or libusb cannot enumerate
+        #[cfg(target_os = "windows")]
+        {
+            let check_cmd = r#"
+                $devs = @(
+                    Get-PnpDevice -InstanceId "USB\VID_413C&PID_4500*" -ErrorAction SilentlyContinue
+                    Get-PnpDevice -InstanceId "USB\VID_413C&PID_4501*" -ErrorAction SilentlyContinue
+                    Get-PnpDevice -InstanceId "USB\VID_041E&PID_4111*" -ErrorAction SilentlyContinue
+                ) | Where-Object { $_ -ne $null }
+                if ($devs.Count -gt 0) { Write-Output "FOUND" }
+            "#;
+            if let Ok(output) = hidden_command("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command", check_cmd])
+                .output()
+            {
+                if String::from_utf8_lossy(&output.stdout).trim() == "FOUND" {
+                    return true;
+                }
             }
         }
 
