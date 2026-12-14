@@ -125,7 +125,7 @@ mod tests {
         let status = DeviceStatus {
             connected: true,
             model_name: "Dell Digital Jukebox 20GB (1st Gen)".to_string(),
-            owner_name: "Yuska's DJ".to_string(),
+            owner_name: "My DJ".to_string(),
             firmware_version: "v1.10.05".to_string(),
             battery_percent: 85,
             is_charging: false,
@@ -142,7 +142,7 @@ mod tests {
 
         assert_eq!(deserialized.connected, true);
         assert_eq!(deserialized.model_name, "Dell Digital Jukebox 20GB (1st Gen)");
-        assert_eq!(deserialized.owner_name, "Yuska's DJ");
+        assert_eq!(deserialized.owner_name, "My DJ");
         assert_eq!(deserialized.firmware_version, "v1.10.05");
         assert_eq!(deserialized.battery_percent, 85);
         assert_eq!(deserialized.is_charging, false);

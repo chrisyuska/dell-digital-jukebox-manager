@@ -548,7 +548,7 @@ function setupEventListeners() {
   // Auto-Sync Scanner
   document.getElementById('btn-scan-folder')?.addEventListener('click', async () => {
     const input = document.getElementById('sync-folder-input') as HTMLInputElement;
-    const folder = input?.value.trim() || '/home/yuska/Music';
+    const folder = input?.value.trim();
     const resultsDiv = document.getElementById('sync-results');
 
     // Simulate scanning directory

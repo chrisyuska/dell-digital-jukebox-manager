@@ -2,7 +2,7 @@
 name = "dell-dj-manager"
 version = "1.0.0"
 description = "Music Manager for 1st Gen Dell Digital Jukebox"
-authors = ["yuska"]
+authors = ["chrisyuska"]
 edition = "2021"
 
 [dependencies]

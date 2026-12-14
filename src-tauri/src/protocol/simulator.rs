@@ -112,7 +112,7 @@ impl SimulatedDj {
         let status = DeviceStatus {
             connected: true,
             model_name: "Dell Digital Jukebox 20GB (1st Gen)".to_string(),
-            owner_name: "Yuska's DJ".to_string(),
+            owner_name: "My DJ".to_string(),
             firmware_version: "v1.10.05".to_string(),
             battery_percent: 92,
             is_charging: true,
@@ -201,7 +201,7 @@ mod tests {
     #[test]
     fn test_simulator_init() {
         let sim = SimulatedDj::new();
-        assert_eq!(sim.status.owner_name, "Yuska's DJ");
+        assert_eq!(sim.status.owner_name, "My DJ");
         assert_eq!(sim.tracks.len(), 44);
         assert_eq!(sim.playlists.len(), 2);
         assert_eq!(sim.status.tracks_count, 44);

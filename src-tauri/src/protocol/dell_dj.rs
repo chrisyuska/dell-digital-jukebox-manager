@@ -572,9 +572,9 @@ mod tests {
 
     #[test]
     fn test_set_owner_name_simulation() {
-        let res = DjManager::set_owner_name("Yuska's DJ New", true);
+        let res = DjManager::set_owner_name("My DJ New", true);
         assert!(res.is_ok());
         let status = DjManager::get_status(true);
-        assert_eq!(status.owner_name, "Yuska's DJ New");
+        assert_eq!(status.owner_name, "My DJ New");
     }
 }
