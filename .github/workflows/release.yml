@@ -157,11 +157,23 @@ jobs:
             if ($winusb86) { Copy-SafeItem $winusb86.FullName (Join-Path $dir "winusbcoinstaller2.dll") }
           }
 
-          # 3. Configure msvc\config.h (point WDK_DIR to extracted files; disable unused drivers and ARM64)
+          # 2.5 Download libusb-win32 binary package for embedding into libwdi
+          $libusbZip = Join-Path $currentDir "libusb-win32.zip"
+          $libusbDir = Join-Path $currentDir "libusb-win32-bin"
+          if (-not (Test-Path $libusbDir)) {
+            Write-Host "Downloading libusb-win32 for embedding into libwdi..."
+            & curl.exe -sL "https://downloads.sourceforge.net/project/libusb-win32/libusb-win32-releases/1.2.7.3/libusb-win32-bin-1.2.7.3.zip" -o $libusbZip
+            Expand-Archive -Path $libusbZip -DestinationPath $currentDir -Force
+            $extracted = Get-ChildItem -Path $currentDir -Directory -Filter "libusb-win32-bin-*" | Select-Object -First 1
+            if ($extracted) { Rename-Item -Path $extracted.FullName -NewName "libusb-win32-bin" }
+          }
+          $libusbPath = (Join-Path $currentDir "libusb-win32-bin").Replace('\', '/')
+
+          # 3. Configure msvc\config.h (point WDK_DIR and LIBUSB0_DIR to extracted files; disable unused ARM64)
           if (Test-Path "msvc\config.h") {
             $cfg = Get-Content "msvc\config.h" -Raw
             $cfg = $cfg -replace '(?m)^\s*#\s*define\s+WDK_DIR\s+.*', "#define WDK_DIR `"$wdkPath`""
-            $cfg = $cfg -replace '(?m)^\s*#\s*define\s+LIBUSB0_DIR\s+.*', '//#define LIBUSB0_DIR'
+            $cfg = $cfg -replace '(?m)^\s*#\s*define\s+LIBUSB0_DIR\s+.*', "#define LIBUSB0_DIR `"$libusbPath`""
             $cfg = $cfg -replace '(?m)^\s*#\s*define\s+LIBUSBK_DIR\s+.*', '//#define LIBUSBK_DIR'
             $cfg = $cfg -replace '(?m)^\s*#\s*define\s+OPT_ARM\b', '//#define OPT_ARM'
             Set-Content "msvc\config.h" $cfg
