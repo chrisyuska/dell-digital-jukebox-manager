@@ -125,8 +125,9 @@ jobs:
           }
 
           # 5. Build wdi-simple via libwdi.sln (solution mapping ensures Win32-only embedder/installer_x86 are mapped to Win32)
-          Write-Host "Building wdi-simple via libwdi.sln..."
-          msbuild libwdi.sln /t:wdi-simple /p:Configuration=Release /p:Platform=x64
+          # Note: In MSBuild, projects in solution folders are targeted as "SolutionFolder\ProjectName:Target"
+          Write-Host "Building examples\wdi-simple via libwdi.sln..."
+          msbuild libwdi.sln /t:examples\wdi-simple:Build /p:Configuration=Release /p:Platform=x64
 
           Pop-Location
           New-Item -ItemType Directory -Force -Path drivers | Out-Null

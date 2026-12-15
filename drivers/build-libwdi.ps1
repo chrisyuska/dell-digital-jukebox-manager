@@ -48,8 +48,10 @@ try {
         (Get-Content $_.FullName) -replace '<PlatformToolset>v143</PlatformToolset>', '<PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>' | Set-Content $_.FullName
     }
 
-    Write-Host "Compiling wdi-simple via libwdi.sln ($Configuration | $Platform)..."
-    msbuild libwdi.sln /t:wdi-simple /p:Configuration=$Configuration /p:Platform=$Platform
+    # 5. Build wdi-simple via libwdi.sln (solution mapping ensures Win32-only embedder/installer_x86 are mapped to Win32)
+    # Note: In MSBuild, projects in solution folders are targeted as "SolutionFolder\ProjectName:Target"
+    Write-Host "Compiling examples\wdi-simple via libwdi.sln ($Configuration | $Platform)..."
+    msbuild libwdi.sln /t:examples\wdi-simple:Build /p:Configuration=$Configuration /p:Platform=$Platform
 
     $wdiExe = Get-ChildItem -Filter "wdi-simple.exe" -Recurse | Select-Object -First 1
     if ($wdiExe) {
