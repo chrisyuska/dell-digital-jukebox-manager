@@ -137,39 +137,150 @@ impl DriverDetector {
         }
     }
 
+    pub fn build_wdi_script(wdi_str: &str) -> String {
+        format!(
+            r#"
+            $wdi = "{}"
+            $devs = @(
+                @{{ n = "Dell Digital Jukebox 1st Gen (15GB/20GB)"; m = "Dell"; v = "0x413C"; p = "0x4500" }},
+                @{{ n = "Dell Pocket DJ"; m = "Dell"; v = "0x413C"; p = "0x4501" }},
+                @{{ n = "Creative Nomad Jukebox Zen (PDE)"; m = "Creative"; v = "0x041E"; p = "0x4111" }}
+            )
+            $successCount = 0
+            $lastExit = 0
+            foreach ($d in $devs) {{
+                $argList = '-n "' + $d.n + '" -m "' + $d.m + '" -v ' + $d.v + ' -p ' + $d.p + ' -t 0'
+                $p = Start-Process -FilePath $wdi -ArgumentList $argList -Verb RunAs -Wait -PassThru
+                $ec = $p.ExitCode
+                $lastExit = $ec
+                # 0 = WDI_SUCCESS, -13 / 243 = WDI_ERROR_EXISTS (already installed/driver active)
+                if ($ec -eq 0 -or $ec -eq -13 -or $ec -eq 243) {{
+                    $successCount++
+                }}
+            }}
+            if ($successCount -gt 0) {{
+                exit 0
+            }} else {{
+                exit $lastExit
+            }}
+            "#,
+            wdi_str
+        )
+    }
+
+    pub fn build_pnputil_script(inf_str: &str) -> String {
+        format!(
+            r#"
+            $inf = "{}"
+            $dir = Split-Path -Parent $inf
+            $cat = Join-Path $dir 'dell_dj_winusb.cat'
+
+            # Ensure self-signed code signing certificate is trusted locally
+            $certName = 'Dell DJ WinUSB Self-Sign'
+            $cert = Get-ChildItem Cert:\LocalMachine\My -ErrorAction SilentlyContinue | Where-Object {{ $_.Subject -like "*$certName*" }} | Select-Object -First 1
+            if (-not $cert) {{
+                $cert = New-SelfSignedCertificate -Subject "CN=$certName" -Type CodeSigningCert -CertStoreLocation Cert:\LocalMachine\My -NotAfter (Get-Date).AddYears(10)
+            }}
+
+            if ($cert) {{
+                try {{
+                    $root = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
+                    $root.Open('ReadWrite')
+                    $root.Add($cert)
+                    $root.Close()
+
+                    $pub = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher', 'LocalMachine')
+                    $pub.Open('ReadWrite')
+                    $pub.Add($cert)
+                    $pub.Close()
+                }} catch {{}}
+
+                if (Get-Command New-FileCatalog -ErrorAction SilentlyContinue) {{
+                    try {{
+                        New-FileCatalog -CatalogFilePath $cat -Path $dir -CatalogVersion 2.0 -ErrorAction SilentlyContinue
+                        Set-AuthenticodeSignature -FilePath $cat -Certificate $cert -ErrorAction SilentlyContinue
+                    }} catch {{}}
+                }}
+            }}
+
+            $p = Start-Process pnputil -ArgumentList ('/add-driver "' + $inf + '" /install') -Verb RunAs -Wait -PassThru
+            exit $p.ExitCode
+            "#,
+            inf_str
+        )
+    }
+
     pub fn install_driver() -> Result<String, String> {
         #[cfg(target_os = "windows")]
         {
-            // Use local drivers/dell_dj_winusb.inf if present, otherwise materialize embedded INF to temp dir
+            // 1. Check for libwdi engine (wdi-simple.exe)
+            let mut wdi_binary: Option<std::path::PathBuf> = None;
+            let candidates = [
+                std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("drivers").join("wdi-simple.exe"))),
+                std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("wdi-simple.exe"))),
+                std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("_up_").join("drivers").join("wdi-simple.exe"))),
+                Some(Path::new("drivers").join("wdi-simple.exe")),
+                Some(Path::new("..").join("drivers").join("wdi-simple.exe")),
+                Some(std::path::PathBuf::from(r"C:\Program Files\Dell Digital Jukebox Manager\drivers\wdi-simple.exe")),
+            ];
+
+            for cand in candidates.into_iter().flatten() {
+                if cand.exists() {
+                    wdi_binary = Some(cand);
+                    break;
+                }
+            }
+
+            // If wdi-simple.exe is available, use libwdi to self-sign and install WinUSB
+            if let Some(wdi_path) = wdi_binary {
+                let wdi_str = wdi_path.to_string_lossy().to_string();
+                let script = Self::build_wdi_script(&wdi_str);
+
+                let status = hidden_command("powershell")
+                    .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                    .status()
+                    .map_err(|e| format!("Failed to launch libwdi installer: {}", e))?;
+
+                let code = status.code().unwrap_or(-1);
+                if status.success() || code == 0 || code == -13 || code == 243 {
+                    return Ok("Dell DJ WinUSB driver installed successfully!".to_string());
+                }
+            }
+
+            // 2. Fallback: Automated self-signing catalog generator and pnputil installer
+            // Windows 10/11 blocks unsigned INFs with exit code -536870353 (0xE000022F).
+            // We create a local self-signed certificate, trust it in Root & TrustedPublisher,
+            // generate a signed .cat catalog file for dell_dj_winusb.inf, and stage via pnputil.
             let local_inf = Path::new("drivers").join("dell_dj_winusb.inf");
-            let abs_path = if local_inf.exists() {
+            let temp_dir_holder;
+            let inf_path = if local_inf.exists() {
                 std::fs::canonicalize(&local_inf)
                     .map_err(|e| format!("INF file not found: {}", e))?
             } else {
                 let embedded_inf = include_str!("../../../drivers/dell_dj_winusb.inf");
-                let temp_inf = std::env::temp_dir().join("dell_dj_winusb.inf");
-                std::fs::write(&temp_inf, embedded_inf)
+                temp_dir_holder = std::env::temp_dir().join("dell_dj_driver");
+                let _ = std::fs::create_dir_all(&temp_dir_holder);
+                let target_inf = temp_dir_holder.join("dell_dj_winusb.inf");
+                std::fs::write(&target_inf, embedded_inf)
                     .map_err(|e| format!("Failed to write temporary INF file: {}", e))?;
-                temp_inf
+                target_inf
             };
 
-            let script = format!(
-                "$p = Start-Process pnputil -ArgumentList '/add-driver \"{}\" /install' -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
-                abs_path.display()
-            );
+            let inf_str = inf_path.to_string_lossy().to_string();
+            let self_sign_script = Self::build_pnputil_script(&inf_str);
 
             let status = hidden_command("powershell")
-                .args(["-NoProfile", "-Command", &script])
+                .args(["-NoProfile", "-NonInteractive", "-Command", &self_sign_script])
                 .status()
                 .map_err(|e| format!("Failed to launch driver installer: {}", e))?;
 
             let code = status.code().unwrap_or(-1);
-            // 0 = success, 259 = already installed/no better match, 3010 = success (reboot may be required)
-            if status.success() || code == 259 || code == 3010 {
+            // 0 = success, 259 = already installed, 3010 = success with reboot
+            if status.success() || code == 0 || code == 259 || code == 3010 {
                 Ok("Windows WinUSB driver installed successfully!".to_string())
             } else {
                 Err(format!(
-                    "Driver installation failed (pnputil exit code {}). If Windows blocked the unsigned INF, use Zadig to install WinUSB for your Dell DJ.",
+                    "Driver installation failed (exit code {}). If Windows blocked the unsigned INF, use Zadig or run drivers/wdi-simple.exe to install WinUSB for your Dell DJ.",
                     code
                 ))
             }
@@ -220,5 +331,24 @@ mod tests {
         assert_eq!(decoded.os, "linux");
         assert_eq!(decoded.driver_installed, true);
         assert_eq!(decoded.message, "All good");
+    }
+
+    #[test]
+    fn test_wdi_script_generation() {
+        let script = DriverDetector::build_wdi_script(r"C:\Program Files\App\drivers\wdi-simple.exe");
+        assert!(script.contains(r#"C:\Program Files\App\drivers\wdi-simple.exe"#));
+        assert!(script.contains("0x413C"));
+        assert!(script.contains("0x4500"));
+        assert!(script.contains("0x4501"));
+        assert!(script.contains("0x041E"));
+        assert!(script.contains("-t 0"));
+    }
+
+    #[test]
+    fn test_pnputil_script_generation() {
+        let script = DriverDetector::build_pnputil_script(r"C:\drivers\dell_dj_winusb.inf");
+        assert!(script.contains(r#"C:\drivers\dell_dj_winusb.inf"#));
+        assert!(script.contains("dell_dj_winusb.cat"));
+        assert!(script.contains("pnputil"));
     }
 }

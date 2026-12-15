@@ -377,15 +377,15 @@ sudo udevadm control --reload-rules && sudo udevadm trigger</pre>
 
             <div class="guide-section">
               <h4>2. Windows 10 & 11 - Automated WinUSB Driver</h4>
-              <p>Windows 10/11 uses the built-in Microsoft WinUSB driver for the Dell DJ. This application includes the driver configuration file (<code>drivers/dell_dj_winusb.inf</code>) and can install it automatically:</p>
+              <p>Windows 10 and 11 communicate with the Dell DJ using Microsoft's built-in WinUSB driver.</p>
               <div style="margin: 12px 0;">
                 <button class="btn btn-primary btn-sm" id="btn-modal-install-driver">
                   Install Windows Driver (1-Click)
                 </button>
               </div>
-              <p style="margin-top: 10px;">Or install manually via Administrator Command Prompt:</p>
+              <p style="margin-top: 10px;">Or install manually using libwdi from an Administrator command prompt:</p>
               <div class="code-box">
-                <pre>pnputil /add-driver drivers\dell_dj_winusb.inf /install</pre>
+                <pre>drivers\wdi-simple.exe -n "Dell Digital Jukebox" -m "Dell" -v 0x413C -p 0x4500 -t 0</pre>
               </div>
             </div>
           </div>

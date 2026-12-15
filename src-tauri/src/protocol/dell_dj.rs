@@ -23,18 +23,28 @@ impl DjManager {
     pub fn is_hardware_connected() -> bool {
         #[cfg(feature = "hardware-usb")]
         {
-            if let Ok(devices) = rusb::devices() {
-                for device in devices.iter() {
-                    if let Ok(desc) = device.device_descriptor() {
-                        let vid = desc.vendor_id();
-                        let pid = desc.product_id();
-                        if (vid == DELL_VENDOR_ID && (pid == DELL_DJ_1ST_GEN_PID || pid == DELL_POCKET_DJ_PID))
-                            || (vid == CREATIVE_VENDOR_ID && pid == CREATIVE_ZEN_XTRA_PID)
-                        {
-                            return true;
+            use rusb::UsbContext;
+            let rusb_found = std::panic::catch_unwind(|| {
+                if let Ok(context) = rusb::Context::new() {
+                    if let Ok(devices) = context.devices() {
+                        for device in devices.iter() {
+                            if let Ok(desc) = device.device_descriptor() {
+                                let vid = desc.vendor_id();
+                                let pid = desc.product_id();
+                                if (vid == DELL_VENDOR_ID && (pid == DELL_DJ_1ST_GEN_PID || pid == DELL_POCKET_DJ_PID))
+                                    || (vid == CREATIVE_VENDOR_ID && pid == CREATIVE_ZEN_XTRA_PID)
+                                {
+                                    return true;
+                                }
+                            }
                         }
                     }
                 }
+                false
+            }).unwrap_or(false);
+
+            if rusb_found {
+                return true;
             }
         }
 
