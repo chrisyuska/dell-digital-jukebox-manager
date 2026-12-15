@@ -140,17 +140,34 @@ export function calculateStorage(tracks: Track[], totalMb: number, freeMb: numbe
   const safeFreeMb = Math.min(safeTotalMb, Math.max(0, freeMb));
   const usedMb = safeTotalMb - safeFreeMb;
 
-  const audioBytes = tracks.reduce((sum, t) => sum + (t.filesize_bytes || 0), 0);
-  const audioMb = Math.round(audioBytes / (1024 * 1024));
-  const systemMb = 350; // Firmware / OS partition reservation
+  const tracksAudioBytes = tracks.reduce((sum, t) => sum + (t.filesize_bytes || 0), 0);
+  const tracksAudioMb = Math.round(tracksAudioBytes / (1024 * 1024));
 
-  const audioPercent = Math.min(100, Math.max(0, (audioMb / safeTotalMb) * 100));
+  // Dell DJ system/firmware/DB reservation: max 350 MB, capped by total used space
+  const systemMb = Math.min(usedMb, 350);
+
+  // Audio space should reflect actual usage on disk (usedMb minus system reservation)
+  // or the sum of tracked audio bytes, whichever is greater.
+  const actualAudioMb = Math.max(tracksAudioMb, Math.max(0, usedMb - systemMb));
+
+  // Audio bytes for reporting
+  const audioBytes = actualAudioMb === tracksAudioMb && tracksAudioBytes > 0
+    ? tracksAudioBytes
+    : actualAudioMb * 1024 * 1024;
+  const audioMb = actualAudioMb;
+
+  const audioPercent = Math.min(100 - (systemMb / safeTotalMb * 100), Math.max(0, (audioMb / safeTotalMb) * 100));
   const systemPercent = Math.min(100, Math.max(0, (systemMb / safeTotalMb) * 100));
   const usedPercent = Math.round((usedMb / safeTotalMb) * 100);
 
   const freeGb = (safeFreeMb / 1024).toFixed(1);
   const totalGb = (safeTotalMb / 1024).toFixed(1);
-  const hddLabelGb = Math.round(safeTotalMb / 1000);
+  let hddLabelGb = Math.round(safeTotalMb / 1000);
+  if (safeTotalMb >= 13500 && safeTotalMb <= 16500) {
+    hddLabelGb = 15;
+  } else if (safeTotalMb >= 18500 && safeTotalMb <= 21500) {
+    hddLabelGb = 20;
+  }
 
   return {
     totalMb: safeTotalMb,
