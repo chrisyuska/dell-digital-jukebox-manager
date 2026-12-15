@@ -2,7 +2,7 @@ mod models;
 mod protocol;
 
 use models::Track;
-use protocol::dell_dj::DjManager;
+use protocol::dell_dj::{get_debug_logs, log_debug, DjManager};
 use protocol::driver_detector::DriverDetector;
 use protocol::simulator::SIMULATOR;
 #[allow(unused_imports)]
@@ -297,6 +297,17 @@ fn main() {
                 ("GET", ["udev"]) => {
                     let rules = generate_udev_rules();
                     let _ = request.respond(text_response(&rules, 200));
+                }
+                ("GET", ["debug"]) => {
+                    let logs = get_debug_logs();
+                    let hardware_connected = DjManager::is_hardware_connected();
+                    let has_njb = DjManager::has_system_libnjb();
+                    let info = serde_json::json!({
+                        "hardware_connected": hardware_connected,
+                        "has_system_libnjb": has_njb,
+                        "logs": logs
+                    });
+                    let _ = request.respond(json_response(&info));
                 }
                 _ => {
                     let _ = request.respond(text_response("API endpoint not found", 404));

@@ -126,6 +126,8 @@ async function refreshTracks() {
     const bIdx = currentTracks.findIndex(t => t.title === 'The Blue Channel');
     if (bIdx !== -1 && activeTrackIndex === 0) {
       activeTrackIndex = bIdx;
+    } else if (currentTracks.length > 0 && (bIdx === -1 || activeTrackIndex >= currentTracks.length)) {
+      activeTrackIndex = 0;
     }
     renderTracksTable(currentTracks);
     updateStorageBar();
@@ -178,6 +180,15 @@ function updateStatusUI(status: DeviceStatus) {
   }
   if (firmwareEl) {
     firmwareEl.textContent = status.firmware_version;
+  }
+
+  const badgeEl = document.querySelector('.gen-badge');
+  if (badgeEl && !status.is_simulated) {
+    if (status.model_name.includes('15GB')) {
+      badgeEl.textContent = '15GB (1st Gen)';
+    } else if (status.model_name.includes('20GB')) {
+      badgeEl.textContent = '20GB (1st Gen)';
+    }
   }
 
   updateStorageBar();
@@ -557,6 +568,53 @@ function setupEventListeners() {
     if (modal) modal.style.display = 'none';
   });
 
+  // Diagnostics / Debug Modal
+  const debugModal = document.getElementById('debug-modal');
+  const logsPre = document.getElementById('debug-logs-pre');
+  const hwBadge = document.getElementById('debug-hw-badge');
+  const njbBadge = document.getElementById('debug-njb-badge');
+
+  const refreshDebugModal = async () => {
+    try {
+      const debugInfo = await bridge.getDebugInfo();
+      if (hwBadge) {
+        hwBadge.textContent = debugInfo.hardware_connected ? 'Hardware: DETECTED' : 'Hardware: NOT DETECTED (Using Simulator)';
+        hwBadge.style.color = debugInfo.hardware_connected ? '#4ade80' : '#f87171';
+      }
+      if (njbBadge) {
+        njbBadge.textContent = debugInfo.has_system_libnjb ? 'libnjb-tools: INSTALLED' : 'libnjb-tools: MISSING';
+        njbBadge.style.color = debugInfo.has_system_libnjb ? '#4ade80' : '#f87171';
+      }
+      if (logsPre) {
+        if (debugInfo.logs && debugInfo.logs.length > 0) {
+          logsPre.textContent = debugInfo.logs.join('\n');
+          logsPre.parentElement?.scrollTo({ top: logsPre.parentElement.scrollHeight, behavior: 'smooth' });
+        } else {
+          logsPre.textContent = 'No hardware logs recorded yet. Is the device plugged in?';
+        }
+      }
+    } catch (e) {
+      if (logsPre) logsPre.textContent = `Failed to fetch logs: ${e}`;
+    }
+  };
+
+  document.getElementById('btn-show-debug')?.addEventListener('click', async () => {
+    if (debugModal) debugModal.style.display = 'flex';
+    await refreshDebugModal();
+  });
+  document.getElementById('btn-close-debug-modal')?.addEventListener('click', () => {
+    if (debugModal) debugModal.style.display = 'none';
+  });
+  document.getElementById('btn-refresh-debug-logs')?.addEventListener('click', async () => {
+    await refreshDebugModal();
+  });
+  document.getElementById('btn-copy-debug-logs')?.addEventListener('click', () => {
+    if (logsPre && logsPre.textContent) {
+      navigator.clipboard.writeText(logsPre.textContent);
+      showToast('Debug logs copied to clipboard!', 'success');
+    }
+  });
+
   // Copy udev rule
   document.getElementById('btn-copy-udev')?.addEventListener('click', () => {
     const code = document.getElementById('udev-code-block')?.innerText;
@@ -573,7 +631,8 @@ function setupEventListeners() {
   document.getElementById('btn-new-playlist')?.addEventListener('click', async () => {
     const name = prompt('Enter a name for the new playlist:');
     if (name && name.trim()) {
-      await bridge.createPlaylist(name.trim(), [1, 2]);
+      const initialTrackIds = currentTracks.length > 0 ? [currentTracks[0].id] : [];
+      await bridge.createPlaylist(name.trim(), initialTrackIds);
       await refreshPlaylists();
     }
   });

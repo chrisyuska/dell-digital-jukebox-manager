@@ -126,4 +126,12 @@ export class BackendBridge {
     const data = await res.json();
     return data.message || 'Driver install command executed';
   }
+
+  async getDebugInfo(): Promise<{ hardware_connected: boolean; has_system_libnjb: boolean; logs: string[] }> {
+    if (this.isTauri) {
+      return (globalThis as any).window.__TAURI__.core.invoke('get_debug_info', {});
+    }
+    const res = await fetch('/api/debug');
+    return res.json();
+  }
 }

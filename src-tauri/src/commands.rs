@@ -1,5 +1,5 @@
 use crate::models::{DeviceStatus, LcdDisplayState, Playlist, Track};
-use crate::protocol::dell_dj::DjManager;
+use crate::protocol::dell_dj::{get_debug_logs, DjManager};
 use crate::protocol::driver_detector::{DriverDetector, DriverStatus};
 use id3::{Tag, TagLike};
 use std::path::Path;
@@ -197,4 +197,16 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="413c", ATTR{idProduct}=="4501", MODE="0666", 
 SUBSYSTEM=="usb", ATTR{idVendor}=="041e", ATTR{idProduct}=="4111", MODE="0666", GROUP="plugdev"
 "#
     .to_string()
+}
+
+#[tauri::command]
+pub fn get_debug_info() -> serde_json::Value {
+    let logs = get_debug_logs();
+    let hardware_connected = DjManager::is_hardware_connected();
+    let has_njb = DjManager::has_system_libnjb();
+    serde_json::json!({
+        "hardware_connected": hardware_connected,
+        "has_system_libnjb": has_njb,
+        "logs": logs
+    })
 }
