@@ -29,6 +29,9 @@
           <button class="btn btn-secondary btn-sm" id="btn-show-setup">
             <span class="icon">⚙</span> USB Setup Guide
           </button>
+          <button class="btn btn-secondary btn-sm" id="btn-show-debug" style="margin-left: 6px;">
+            <span class="icon">📋</span> Logs / Diagnostics
+          </button>
         </div>
       </header>
 
@@ -387,6 +390,27 @@ sudo udevadm control --reload-rules && sudo udevadm trigger</pre>
               <div class="code-box">
                 <pre>drivers\wdi-simple.exe -n "Dell Digital Jukebox" -m "Dell" -v 0x413C -p 0x4500 -t 0</pre>
               </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Diagnostics / Debug Logs Modal -->
+      <div class="modal-backdrop" id="debug-modal" style="display: none;">
+        <div class="modal-card" style="max-width: 800px; width: 90%;">
+          <div class="modal-header">
+            <h3>Hardware Diagnostics & Real-time Debug Logs</h3>
+            <button class="modal-close" id="btn-close-debug-modal">&times;</button>
+          </div>
+          <div class="modal-body">
+            <div style="margin-bottom: 12px; display: flex; gap: 10px; align-items: center;">
+              <span id="debug-hw-badge" class="badge">Hardware Detection: checking...</span>
+              <span id="debug-njb-badge" class="badge">libnjb-tools: checking...</span>
+              <button class="btn btn-secondary btn-xs" id="btn-refresh-debug-logs">Refresh Logs</button>
+              <button class="btn btn-secondary btn-xs" id="btn-copy-debug-logs">Copy All Logs</button>
+            </div>
+            <div class="code-box" style="max-height: 400px; overflow-y: auto; background: #0f172a; border-radius: 6px; padding: 12px;">
+              <pre id="debug-logs-pre" style="color: #38bdf8; font-family: monospace; font-size: 12px; margin: 0; white-space: pre-wrap; word-break: break-all;">No logs collected yet.</pre>
             </div>
           </div>
         </div>

@@ -2,7 +2,50 @@ use crate::models::{DeviceStatus, LcdDisplayState, Playlist, Track};
 use crate::protocol::hidden_command;
 use crate::protocol::simulator::SIMULATOR;
 use id3::{Tag, TagLike};
+use once_cell::sync::Lazy;
 use std::path::Path;
+use std::sync::Mutex;
+
+/// Global USB mutex to serialize libnjb command execution and prevent device-busy conflicts
+static NJB_MUTEX: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+
+/// Cached hardware data to avoid repeated USB traffic and allow graceful retry/recovery
+static HARDWARE_CACHE: Lazy<Mutex<HardwareCache>> = Lazy::new(|| Mutex::new(HardwareCache::default()));
+
+/// Circular log buffer for debugging USB, hardware commands, and communication
+static DEBUG_LOGS: Lazy<Mutex<std::collections::VecDeque<String>>> = Lazy::new(|| {
+    Mutex::new(std::collections::VecDeque::with_capacity(200))
+});
+
+pub fn log_debug(msg: impl AsRef<str>) {
+    let line = format!("[{}] {}", chrono::Local::now().format("%H:%M:%S%.3f"), msg.as_ref());
+    println!("{}", line);
+    if let Ok(mut logs) = DEBUG_LOGS.lock() {
+        if logs.len() >= 200 {
+            logs.pop_front();
+        }
+        logs.push_back(line);
+    }
+}
+
+pub fn get_debug_logs() -> Vec<String> {
+    if let Ok(logs) = DEBUG_LOGS.lock() {
+        logs.iter().cloned().collect()
+    } else {
+        Vec::new()
+    }
+}
+
+#[derive(Default)]
+struct HardwareCache {
+    tracks: Vec<Track>,
+    playlists: Vec<Playlist>,
+    owner_name: Option<String>,
+    firmware_version: Option<String>,
+    model_name: Option<String>,
+    total_space_mb: Option<u64>,
+    free_space_mb: Option<u64>,
+}
 
 #[allow(dead_code)]
 pub const DELL_VENDOR_ID: u16 = 0x413c;
@@ -15,6 +58,12 @@ pub const DELL_POCKET_DJ_PID: u16 = 0x4501;
 pub const CREATIVE_VENDOR_ID: u16 = 0x041e;
 #[allow(dead_code)]
 pub const CREATIVE_ZEN_XTRA_PID: u16 = 0x4111;
+#[allow(dead_code)]
+pub const CREATIVE_ZEN_TOUCH_PID: u16 = 0x411b;
+#[allow(dead_code)]
+pub const DELL_DJ_2ND_GEN_PID: u16 = 0x4126;
+#[allow(dead_code)]
+pub const DELL_POCKET_DJ_CREATIVE_PID: u16 = 0x4127;
 
 pub struct DjManager;
 
@@ -24,40 +73,70 @@ impl DjManager {
         #[cfg(feature = "hardware-usb")]
         {
             use rusb::UsbContext;
-            let rusb_found = std::panic::catch_unwind(|| {
+            let rusb_result = std::panic::catch_unwind(|| {
                 if let Ok(context) = rusb::Context::new() {
                     if let Ok(devices) = context.devices() {
+                        let count = devices.iter().count();
+                        log_debug(format!("is_hardware_connected: rusb enumerated {} USB devices", count));
                         for device in devices.iter() {
                             if let Ok(desc) = device.device_descriptor() {
                                 let vid = desc.vendor_id();
                                 let pid = desc.product_id();
-                                if (vid == DELL_VENDOR_ID && (pid == DELL_DJ_1ST_GEN_PID || pid == DELL_POCKET_DJ_PID))
-                                    || (vid == CREATIVE_VENDOR_ID && pid == CREATIVE_ZEN_XTRA_PID)
+                                if (vid == DELL_VENDOR_ID)
+                                    || (vid == CREATIVE_VENDOR_ID && (pid & 0xff00) == 0x4100)
                                 {
+                                    log_debug(format!(
+                                        "is_hardware_connected: matched device VID=0x{:04x}, PID=0x{:04x}",
+                                        vid, pid
+                                    ));
                                     return true;
                                 }
                             }
                         }
+                    } else {
+                        log_debug("is_hardware_connected: rusb context.devices() failed");
                     }
+                } else {
+                    log_debug("is_hardware_connected: rusb::Context::new() failed");
                 }
                 false
-            }).unwrap_or(false);
-
-            if rusb_found {
-                return true;
+            });
+            match rusb_result {
+                Ok(true) => return true,
+                Ok(false) => {},
+                Err(_) => log_debug("is_hardware_connected: rusb panicked"),
             }
         }
 
         // Secondary check via lsusb command on Linux
         #[cfg(target_os = "linux")]
         if let Ok(output) = hidden_command("lsusb").output() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            if stdout.contains("413c:4500")
-                || stdout.contains("413c:4501")
-                || stdout.contains("041e:4111")
-                || stdout.contains("Dell Computer")
+            let stdout_lower = String::from_utf8_lossy(&output.stdout).to_lowercase();
+            if stdout_lower.contains("413c:")
+                || stdout_lower.contains("041e:41")
+                || stdout_lower.contains("dell")
+                || stdout_lower.contains("jukebox")
+                || stdout_lower.contains("nomad")
             {
+                log_debug("is_hardware_connected: matched device via lsusb");
                 return true;
+            }
+        }
+
+        // Tertiary check via njb-handshake on Linux
+        #[cfg(target_os = "linux")]
+        {
+            if let Ok(output) = hidden_command("njb-handshake").output() {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                if stdout.contains("Found")
+                    || stdout.contains("Product name:")
+                    || stdout.contains("Dell")
+                    || stdout.contains("Firmware:")
+                    || stdout.contains("Handshake returned")
+                {
+                    log_debug("is_hardware_connected: matched device via njb-handshake");
+                    return true;
+                }
             }
         }
 
@@ -66,9 +145,8 @@ impl DjManager {
         {
             let check_cmd = r#"
                 $devs = @(
-                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_413C&PID_4500*" -ErrorAction SilentlyContinue
-                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_413C&PID_4501*" -ErrorAction SilentlyContinue
-                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_041E&PID_4111*" -ErrorAction SilentlyContinue
+                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_413C*" -ErrorAction SilentlyContinue
+                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_041E&PID_41*" -ErrorAction SilentlyContinue
                 ) | Where-Object { $_ -ne $null }
                 if ($devs.Count -gt 0) { Write-Output "FOUND" }
             "#;
@@ -85,7 +163,39 @@ impl DjManager {
         false
     }
 
-    /// Checks if host has `libnjb-tools` installed
+    /// Run an njb command with NJB_MUTEX held and UTF-8 environment variable set
+    fn run_njb(program: &str, args: &[&str]) -> Option<std::process::Output> {
+        let _guard = NJB_MUTEX.lock().unwrap();
+        // Give the USB bus 50ms to settle between commands
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut cmd = hidden_command(program);
+        cmd.env("LANG", "en_US.UTF-8");
+        for arg in args {
+            cmd.arg(arg);
+        }
+        let full_cmd = format!("{} {}", program, args.join(" "));
+        match cmd.output() {
+            Ok(output) => {
+                let stdout_preview = String::from_utf8_lossy(&output.stdout);
+                let stderr_preview = String::from_utf8_lossy(&output.stderr);
+                let first_stdout = stdout_preview.lines().next().unwrap_or("<empty>");
+                let first_stderr = stderr_preview.lines().next().unwrap_or("<empty>");
+                log_debug(format!(
+                    "run_njb '{}' -> status: {}, stdout_lines: {}, stdout[0]: '{}', stderr[0]: '{}'",
+                    full_cmd,
+                    output.status,
+                    stdout_preview.lines().count(),
+                    first_stdout.trim(),
+                    first_stderr.trim()
+                ));
+                Some(output)
+            }
+            Err(e) => {
+                log_debug(format!("run_njb '{}' failed to spawn: {}", full_cmd, e));
+                None
+            }
+        }
+    }
     pub fn has_system_libnjb() -> bool {
         #[cfg(target_os = "windows")]
         {
@@ -94,10 +204,20 @@ impl DjManager {
         #[cfg(not(target_os = "windows"))]
         {
             hidden_command("which")
-                .arg("njb-ping")
+                .arg("njb-handshake")
                 .output()
                 .map(|o| o.status.success())
                 .unwrap_or(false)
+                || hidden_command("which")
+                    .arg("njb-tracks")
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false)
+                || hidden_command("which")
+                    .arg("njb-getowner")
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false)
         }
     }
 
@@ -109,28 +229,104 @@ impl DjManager {
             // Physical hardware path
             let mut status = DeviceStatus {
                 connected: true,
-                model_name: "Dell Digital Jukebox (Hardware Connected)".to_string(),
+                model_name: "Dell Digital Jukebox 15GB (Hardware Connected)".to_string(),
                 owner_name: "Dell DJ User".to_string(),
                 firmware_version: "v1.10.x".to_string(),
                 battery_percent: 100,
                 is_charging: true,
-                total_space_mb: 19_073,
-                free_space_mb: 15_000,
+                total_space_mb: 14_305,
+                free_space_mb: 11_000,
                 tracks_count: 0,
                 playlists_count: 0,
                 is_simulated: false,
                 connection_mode: "Hardware (USB PDE Protocol)".to_string(),
             };
 
-            // If libnjb-tools is installed, query njb-ping & njb-owner
+            // If libnjb-tools is installed, query njb-handshake, njb-getowner & njb-getusage
             if Self::has_system_libnjb() {
-                if let Ok(owner_out) = hidden_command("njb-owner").output() {
-                    if owner_out.status.success() {
-                        let out_str = String::from_utf8_lossy(&owner_out.stdout);
-                        if let Some(line) = out_str.lines().find(|l| l.contains("Owner:")) {
-                            status.owner_name = line.replace("Owner:", "").trim().to_string();
+                // Check cache first
+                let (cached_owner, cached_fw, cached_model, cached_tot, cached_free, cached_tracks_count, cached_pl_count) = {
+                    let cache = HARDWARE_CACHE.lock().unwrap();
+                    (
+                        cache.owner_name.clone(),
+                        cache.firmware_version.clone(),
+                        cache.model_name.clone(),
+                        cache.total_space_mb,
+                        cache.free_space_mb,
+                        cache.tracks.len(),
+                        cache.playlists.len(),
+                    )
+                };
+
+                if let Some(o) = cached_owner { status.owner_name = o; }
+                if let Some(f) = cached_fw { status.firmware_version = f; }
+                if let Some(m) = cached_model { status.model_name = m; }
+                if let Some(t) = cached_tot { status.total_space_mb = t; }
+                if let Some(fr) = cached_free { status.free_space_mb = fr; }
+                if cached_tracks_count > 0 { status.tracks_count = cached_tracks_count; }
+                if cached_pl_count > 0 { status.playlists_count = cached_pl_count; }
+
+                // 1. Query handshake for product name, firmware, battery level, charging
+                if let Some(hs_out) = Self::run_njb("njb-handshake", &[]) {
+                    let hs_str = String::from_utf8_lossy(&hs_out.stdout);
+                    let (prod, fw, bat, chg) = Self::parse_handshake_output(&hs_str);
+                    if let Some(p) = prod {
+                        status.model_name = format!("{} (Hardware Connected)", p);
+                    }
+                    if let Some(f) = fw {
+                        status.firmware_version = f;
+                    }
+                    if let Some(b) = bat {
+                        status.battery_percent = b;
+                    }
+                    if let Some(c) = chg {
+                        status.is_charging = c;
+                    }
+                }
+
+                // 2. Query actual owner string from device
+                if let Some(owner_out) = Self::run_njb("njb-getowner", &[]) {
+                    let out_str = String::from_utf8_lossy(&owner_out.stdout);
+                    if let Some(owner) = Self::extract_owner_from_getowner_output(&out_str) {
+                        status.owner_name = owner.clone();
+                        let mut cache = HARDWARE_CACHE.lock().unwrap();
+                        cache.owner_name = Some(owner);
+                    }
+                }
+
+                // 3. Query actual disk capacity and free space from device HD
+                if let Some(usage_out) = Self::run_njb("njb-getusage", &[]) {
+                    let out_str = String::from_utf8_lossy(&usage_out.stdout);
+                    for line in out_str.lines() {
+                        let trimmed = line.trim();
+                        if trimmed.starts_with("Total bytes on jukebox:") {
+                            if let Some(mb) = Self::extract_mb_from_usage_line(trimmed) {
+                                status.total_space_mb = mb;
+                            }
+                        } else if trimmed.starts_with("Free bytes on jukebox:") {
+                            if let Some(mb) = Self::extract_mb_from_usage_line(trimmed) {
+                                status.free_space_mb = mb;
+                            }
                         }
                     }
+                }
+
+                // 4. Update model name capacity if it's the generic name
+                if status.model_name == "Dell Digital Jukebox (Hardware Connected)" {
+                    if status.total_space_mb <= 16_500 {
+                        status.model_name = "Dell Digital Jukebox 15GB (Hardware Connected)".to_string();
+                    } else {
+                        status.model_name = "Dell Digital Jukebox 20GB (Hardware Connected)".to_string();
+                    }
+                }
+
+                // Update cache with latest status
+                {
+                    let mut cache = HARDWARE_CACHE.lock().unwrap();
+                    cache.firmware_version = Some(status.firmware_version.clone());
+                    cache.model_name = Some(status.model_name.clone());
+                    cache.total_space_mb = Some(status.total_space_mb);
+                    cache.free_space_mb = Some(status.free_space_mb);
                 }
             }
 
@@ -146,24 +342,35 @@ impl DjManager {
     pub fn list_tracks(force_simulation: bool) -> Vec<Track> {
         let hardware_connected = Self::is_hardware_connected();
 
-        if hardware_connected && !force_simulation && Self::has_system_libnjb() {
-            let mut tracks = Vec::new();
-            if let Ok(output) = hidden_command("njb-tracks").output() {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                // Parse njb-tracks output format
-                // Typical format: ID: 123 | Title: ... | Artist: ...
-                for line in stdout.lines() {
-                    if let Some(parsed) = Self::parse_njb_track_line(line) {
-                        tracks.push(parsed);
+        if hardware_connected && !force_simulation {
+            if Self::has_system_libnjb() {
+                // Pass -E to request extended tags from libnjb
+                if let Some(output) = Self::run_njb("njb-tracks", &["-E"]) {
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    let parsed = Self::parse_njb_tracks_output(&stdout);
+                    if !parsed.is_empty() {
+                        let mut cache = HARDWARE_CACHE.lock().unwrap();
+                        cache.tracks = parsed.clone();
+                        return parsed;
+                    }
+                }
+                // Fallback to standard njb-tracks without -E if -E returned no tracks
+                if let Some(output) = Self::run_njb("njb-tracks", &[]) {
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    let parsed = Self::parse_njb_tracks_output(&stdout);
+                    if !parsed.is_empty() {
+                        let mut cache = HARDWARE_CACHE.lock().unwrap();
+                        cache.tracks = parsed.clone();
+                        return parsed;
                     }
                 }
             }
-            if !tracks.is_empty() {
-                return tracks;
-            }
+            // Return cached tracks if available rather than wiping the table on a transient glitch
+            let cache = HARDWARE_CACHE.lock().unwrap();
+            return cache.tracks.clone();
         }
 
-        // Fallback or simulated
+        // Only simulated mode returns simulated placeholder tracks
         let sim = SIMULATOR.lock().unwrap();
         sim.tracks.clone()
     }
@@ -235,20 +442,26 @@ impl DjManager {
 
         if hardware_connected && !force_simulation && Self::has_system_libnjb() {
             // Run njb-sendtr:
-            // njb-sendtr -t "Title" -a "Artist" -l "Album" -g "Genre" -y "Year" -n "TrackNr" filepath
-            let status = hidden_command("njb-sendtr")
+            let _guard = NJB_MUTEX.lock().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let mut cmd = hidden_command("njb-sendtr");
+            cmd.env("LANG", "en_US.UTF-8");
+            let status = cmd
+                .arg("-q")
                 .arg("-t")
                 .arg(&title)
                 .arg("-a")
                 .arg(&artist)
                 .arg("-l")
                 .arg(&album)
+                .arg("-c")
+                .arg(codec)
                 .arg("-g")
                 .arg(&genre)
-                .arg("-y")
-                .arg(year.to_string())
                 .arg("-n")
                 .arg(track_nr.to_string())
+                .arg("-d")
+                .arg(length_sec.to_string())
                 .arg(file_path)
                 .status()
                 .map_err(|e| format!("Failed to run njb-sendtr: {}", e))?;
@@ -256,6 +469,11 @@ impl DjManager {
             if !status.success() {
                 return Err("njb-sendtr returned an error during transfer".to_string());
             }
+
+            // Invalidate track cache to force fresh reload
+            drop(_guard);
+            let mut cache = HARDWARE_CACHE.lock().unwrap();
+            cache.tracks.clear();
 
             return Ok(Track {
                 id: 999,
@@ -299,14 +517,22 @@ impl DjManager {
         let hardware_connected = Self::is_hardware_connected();
 
         if hardware_connected && !force_simulation && Self::has_system_libnjb() {
-            let status = hidden_command("njb-delfile")
+            let _guard = NJB_MUTEX.lock().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let mut cmd = hidden_command("njb-deltr");
+            cmd.env("LANG", "en_US.UTF-8");
+            let status = cmd
                 .arg(track_id.to_string())
                 .status()
-                .map_err(|e| format!("Failed to run njb-delfile: {}", e))?;
+                .map_err(|e| format!("Failed to run njb-deltr: {}", e))?;
 
             if !status.success() {
-                return Err("njb-delfile failed to delete track on hardware".to_string());
+                return Err("njb-deltr failed to delete track on hardware".to_string());
             }
+
+            drop(_guard);
+            let mut cache = HARDWARE_CACHE.lock().unwrap();
+            cache.tracks.retain(|t| t.id != track_id);
             return Ok(());
         }
 
@@ -319,14 +545,32 @@ impl DjManager {
         let hardware_connected = Self::is_hardware_connected();
 
         if hardware_connected && !force_simulation && Self::has_system_libnjb() {
-            let status = hidden_command("njb-owner")
-                .arg(new_name)
-                .status()
-                .map_err(|e| format!("Failed to set owner on hardware: {}", e))?;
+            let _guard = NJB_MUTEX.lock().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            use std::io::Write;
+            let mut cmd = hidden_command("njb-setowner");
+            cmd.env("LANG", "en_US.UTF-8");
+            let mut child = cmd
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("Failed to spawn njb-setowner: {}", e))?;
 
-            if !status.success() {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = writeln!(stdin, "{}", new_name);
+            }
+
+            let output = child
+                .wait_with_output()
+                .map_err(|e| format!("Failed to wait on njb-setowner: {}", e))?;
+
+            if !output.status.success() {
                 return Err("Failed to update owner string on device".to_string());
             }
+
+            let mut cache = HARDWARE_CACHE.lock().unwrap();
+            cache.owner_name = Some(new_name.to_string());
             return Ok(());
         }
 
@@ -336,13 +580,61 @@ impl DjManager {
     }
 
     /// List playlists
-    pub fn list_playlists(_force_simulation: bool) -> Vec<Playlist> {
+    pub fn list_playlists(force_simulation: bool) -> Vec<Playlist> {
+        let hardware_connected = Self::is_hardware_connected();
+
+        if hardware_connected && !force_simulation {
+            if Self::has_system_libnjb() {
+                if let Some(output) = Self::run_njb("njb-playlists", &[]) {
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    let parsed = Self::parse_njb_playlists_output(&stdout);
+                    if !parsed.is_empty() {
+                        let mut cache = HARDWARE_CACHE.lock().unwrap();
+                        cache.playlists = parsed.clone();
+                        return parsed;
+                    }
+                }
+            }
+            let cache = HARDWARE_CACHE.lock().unwrap();
+            return cache.playlists.clone();
+        }
+
         let sim = SIMULATOR.lock().unwrap();
         sim.playlists.clone()
     }
 
     /// Create new playlist
-    pub fn create_playlist(name: &str, track_ids: &[u32], _force_simulation: bool) -> Result<Playlist, String> {
+    pub fn create_playlist(name: &str, track_ids: &[u32], force_simulation: bool) -> Result<Playlist, String> {
+        let hardware_connected = Self::is_hardware_connected();
+
+        if hardware_connected && !force_simulation && Self::has_system_libnjb() {
+            let _guard = NJB_MUTEX.lock().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let mut cmd = hidden_command("njb-pl");
+            cmd.env("LANG", "en_US.UTF-8");
+            cmd.arg("-c").arg(name);
+            for tid in track_ids {
+                cmd.arg(tid.to_string());
+            }
+            let status = cmd.status().map_err(|e| format!("Failed to run njb-pl: {}", e))?;
+            drop(_guard);
+            if !status.success() {
+                return Err("njb-pl failed to create playlist on hardware".to_string());
+            }
+
+            let playlists = Self::list_playlists(false);
+            if let Some(pl) = playlists.iter().find(|p| p.name == name) {
+                return Ok(pl.clone());
+            }
+
+            let next_id = playlists.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+            return Ok(Playlist {
+                id: next_id,
+                name: name.to_string(),
+                track_ids: track_ids.to_vec(),
+            });
+        }
+
         let mut sim = SIMULATOR.lock().unwrap();
         let next_id = sim.playlists.iter().map(|p| p.id).max().unwrap_or(0) + 1;
         let playlist = Playlist {
@@ -356,7 +648,33 @@ impl DjManager {
     }
 
     /// Delete playlist
-    pub fn delete_playlist(id: u32, _force_simulation: bool) -> Result<(), String> {
+    pub fn delete_playlist(id: u32, force_simulation: bool) -> Result<(), String> {
+        let hardware_connected = Self::is_hardware_connected();
+
+        if hardware_connected && !force_simulation && Self::has_system_libnjb() {
+            let playlists = Self::list_playlists(false);
+            if let Some(pl) = playlists.iter().find(|p| p.id == id) {
+                let _guard = NJB_MUTEX.lock().unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                let mut cmd = hidden_command("njb-pl");
+                cmd.env("LANG", "en_US.UTF-8");
+                let status = cmd
+                    .arg("-d")
+                    .arg(&pl.name)
+                    .status()
+                    .map_err(|e| format!("Failed to run njb-pl: {}", e))?;
+
+                if !status.success() {
+                    return Err(format!("njb-pl failed to delete playlist '{}'", pl.name));
+                }
+
+                drop(_guard);
+                let mut cache = HARDWARE_CACHE.lock().unwrap();
+                cache.playlists.retain(|p| p.id != id);
+                return Ok(());
+            }
+        }
+
         let mut sim = SIMULATOR.lock().unwrap();
         sim.playlists.retain(|p| p.id != id);
         sim.recalculate_space();
@@ -384,7 +702,13 @@ impl DjManager {
             "select_track" => {
                 if let Some(track_id_str) = param {
                     if let Ok(track_id) = track_id_str.parse::<u32>() {
-                        let found_track = sim.tracks.iter().find(|t| t.id == track_id).cloned();
+                        let mut found_track = sim.tracks.iter().find(|t| t.id == track_id).cloned();
+                        if found_track.is_none() {
+                            drop(sim);
+                            let hw_tracks = Self::list_tracks(false);
+                            found_track = hw_tracks.into_iter().find(|t| t.id == track_id);
+                            sim = SIMULATOR.lock().unwrap();
+                        }
                         if let Some(t) = found_track {
                             sim.lcd_state.screen_mode = "now_playing".to_string();
                             sim.lcd_state.title = t.title;
@@ -431,7 +755,289 @@ impl DjManager {
         sim.lcd_state.clone()
     }
 
-    fn parse_njb_track_line(line: &str) -> Option<Track> {
+    /// Extract megabytes from njb-getusage output line
+    pub fn extract_mb_from_usage_line(line: &str) -> Option<u64> {
+        let trimmed = line.trim();
+        if let Some(start) = trimmed.rfind('(') {
+            if let Some(end) = trimmed[start..].find(" MB") {
+                let mb_str = &trimmed[start + 1..start + end];
+                if let Ok(mb) = mb_str.trim().parse::<u64>() {
+                    return Some(mb);
+                }
+            }
+        }
+        if let Some(colon) = trimmed.find(':') {
+            let rest = trimmed[colon + 1..].trim();
+            let bytes_str = rest.split_whitespace().next().unwrap_or("");
+            if let Ok(bytes) = bytes_str.parse::<u64>() {
+                return Some(bytes / (1024 * 1024));
+            }
+        }
+        None
+    }
+
+    /// Extract owner string from njb-getowner output
+    pub fn extract_owner_from_getowner_output(stdout: &str) -> Option<String> {
+        for line in stdout.lines() {
+            let trimmed = line.trim();
+            // Handle "Owner string: Name" as well as case-insensitive "owner:" or "owner string:"
+            if let Some(pos) = trimmed.to_lowercase().find("owner string:") {
+                let owner = trimmed[pos + "owner string:".len()..].trim();
+                if !owner.is_empty() {
+                    return Some(owner.to_string());
+                }
+            } else if let Some(pos) = trimmed.to_lowercase().find("owner:") {
+                let owner = trimmed[pos + "owner:".len()..].trim();
+                if !owner.is_empty() {
+                    return Some(owner.to_string());
+                }
+            }
+        }
+        None
+    }
+
+    /// Parse handshake output for product name, firmware, battery level, charging status
+    pub fn parse_handshake_output(stdout: &str) -> (Option<String>, Option<String>, Option<u8>, Option<bool>) {
+        let mut product = None;
+        let mut firmware = None;
+        let mut battery = None;
+        let mut charging = None;
+
+        for line in stdout.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("Product name:") {
+                let p = trimmed["Product name:".len()..].trim();
+                if !p.is_empty() {
+                    product = Some(p.to_string());
+                }
+            } else if trimmed.starts_with("Firmware:") {
+                let fw = trimmed["Firmware:".len()..].trim();
+                if !fw.is_empty() {
+                    firmware = Some(format!("v{}", fw));
+                }
+            } else if trimmed.starts_with("Battery level:") {
+                let bat = trimmed["Battery level:".len()..].trim().trim_end_matches('%');
+                if let Ok(pct) = bat.parse::<u8>() {
+                    battery = Some(pct);
+                }
+            } else if trimmed.contains("Battery is charging") {
+                charging = Some(true);
+            } else if trimmed.contains("Battery is not charging") {
+                charging = Some(false);
+            }
+        }
+
+        (product, firmware, battery, charging)
+    }
+
+    /// Parse njb-tracks output into list of Track items
+    pub fn parse_njb_tracks_output(stdout: &str) -> Vec<Track> {
+        let mut tracks = Vec::new();
+
+        #[derive(Default)]
+        struct RawTrack {
+            id: u32,
+            title: Option<String>,
+            artist: Option<String>,
+            album: Option<String>,
+            genre: Option<String>,
+            year: Option<u16>,
+            track_nr: Option<u16>,
+            length_sec: Option<u32>,
+            filesize_bytes: Option<u64>,
+            codec: Option<String>,
+            filename: Option<String>,
+        }
+
+        impl RawTrack {
+            fn finalize(self) -> Option<Track> {
+                if self.id == 0 {
+                    return None;
+                }
+                let title = self.title.unwrap_or_else(|| format!("Track {}", self.id));
+                let artist = self.artist.unwrap_or_else(|| "Unknown Artist".to_string());
+                let album = self.album.unwrap_or_else(|| "Unknown Album".to_string());
+                let genre = self.genre.unwrap_or_else(|| "Unknown Genre".to_string());
+                let year = self.year.unwrap_or(2004);
+                let track_nr = self.track_nr.unwrap_or(1);
+                let length_sec = self.length_sec.unwrap_or(180);
+                let filesize_bytes = self.filesize_bytes.unwrap_or(4_000_000);
+                let codec = self.codec.unwrap_or_else(|| "MP3".to_string());
+                let filename = self.filename.unwrap_or_else(|| format!("{}.mp3", title));
+
+                let bitrate_kbps = if length_sec > 0 && filesize_bytes > 0 {
+                    let calc = (filesize_bytes * 8) / (length_sec as u64 * 1000);
+                    (calc as u32).clamp(64, 320)
+                } else {
+                    192
+                };
+
+                Some(Track {
+                    id: self.id,
+                    title,
+                    artist,
+                    album,
+                    genre,
+                    year,
+                    track_nr,
+                    length_sec,
+                    bitrate_kbps,
+                    filesize_bytes,
+                    filename,
+                    codec,
+                })
+            }
+        }
+
+        let mut current: Option<RawTrack> = None;
+
+        for line in stdout.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+
+            let upper = trimmed.to_uppercase();
+            if upper.starts_with("ID:") || upper.starts_with("TRACK ID:") || upper.starts_with("TRACK ID ") {
+                if let Some(prev) = current.take() {
+                    if let Some(t) = prev.finalize() {
+                        tracks.push(t);
+                    }
+                }
+                let mut raw = RawTrack::default();
+                if let Some(colon) = trimmed.find(':') {
+                    let id_str = trimmed[colon + 1..].trim();
+                    let num_str = id_str.split_whitespace().next().unwrap_or("0");
+                    raw.id = num_str.parse::<u32>().unwrap_or(0);
+                } else if let Some(last_token) = trimmed.split_whitespace().last() {
+                    raw.id = last_token.parse::<u32>().unwrap_or(0);
+                }
+                if raw.id > 0 {
+                    current = Some(raw);
+                }
+                continue;
+            }
+
+            if trimmed.starts_with("---") {
+                if let Some(prev) = current.take() {
+                    if let Some(t) = prev.finalize() {
+                        tracks.push(t);
+                    }
+                }
+                continue;
+            }
+
+            if trimmed.starts_with("In total:") {
+                break;
+            }
+
+            if let Some(ref mut raw) = current {
+                if let Some(colon) = trimmed.find(':') {
+                    let key = trimmed[..colon].trim().to_uppercase();
+                    let val = trimmed[colon + 1..].trim().to_string();
+
+                    match key.as_str() {
+                        "TITLE" | "UNI_TITLE" => {
+                            if !val.is_empty() { raw.title = Some(val); }
+                        }
+                        "ARTIST" | "UNI_ARTIST" => {
+                            if !val.is_empty() { raw.artist = Some(val); }
+                        }
+                        "ALBUM" | "UNI_ALBUM" => {
+                            if !val.is_empty() { raw.album = Some(val); }
+                        }
+                        "GENRE" | "UNI_GENRE" => {
+                            if !val.is_empty() { raw.genre = Some(val); }
+                        }
+                        "FNAME" | "UNI_FNAME" => {
+                            if !val.is_empty() { raw.filename = Some(val); }
+                        }
+                        "TRACK NUM" | "TRACK" | "TRACK NUMBER" => {
+                            if let Ok(nr) = val.parse::<u16>() { raw.track_nr = Some(nr); }
+                        }
+                        "YEAR" => {
+                            if let Ok(y) = val.parse::<u16>() { raw.year = Some(y); }
+                        }
+                        "LENGTH" | "DURATION" => {
+                            if let Ok(l) = val.parse::<u32>() { raw.length_sec = Some(l); }
+                        }
+                        "FILE SIZE" | "FILESIZE" | "SIZE" => {
+                            if let Ok(s) = val.parse::<u64>() { raw.filesize_bytes = Some(s); }
+                        }
+                        "CODEC" => {
+                            if !val.is_empty() { raw.codec = Some(val); }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        if let Some(prev) = current.take() {
+            if let Some(t) = prev.finalize() {
+                tracks.push(t);
+            }
+        }
+
+        tracks
+    }
+
+    /// Parse njb-playlists output into list of Playlist items
+    pub fn parse_njb_playlists_output(stdout: &str) -> Vec<Playlist> {
+        let mut playlists = Vec::new();
+        let mut current_id: u32 = 0;
+        let mut current_name = String::new();
+        let mut current_track_ids = Vec::new();
+
+        for line in stdout.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("Playlist:") {
+                if current_id > 0 || !current_name.is_empty() {
+                    playlists.push(Playlist {
+                        id: if current_id > 0 { current_id } else { (playlists.len() + 1) as u32 },
+                        name: current_name.clone(),
+                        track_ids: current_track_ids.clone(),
+                    });
+                    current_track_ids.clear();
+                }
+                current_name = trimmed["Playlist:".len()..].trim().to_string();
+                current_id = 0;
+            } else if trimmed.starts_with("ID:") {
+                let id_str = trimmed["ID:".len()..].trim();
+                current_id = id_str.parse::<u32>().unwrap_or(0);
+            } else if trimmed.contains("- track ID") {
+                if let Some(id_part) = trimmed.split("- track ID").nth(1) {
+                    if let Ok(tid) = id_part.trim().parse::<u32>() {
+                        current_track_ids.push(tid);
+                    }
+                }
+            } else if trimmed.starts_with("---") {
+                if current_id > 0 || !current_name.is_empty() {
+                    playlists.push(Playlist {
+                        id: if current_id > 0 { current_id } else { (playlists.len() + 1) as u32 },
+                        name: current_name.clone(),
+                        track_ids: current_track_ids.clone(),
+                    });
+                    current_id = 0;
+                    current_name.clear();
+                    current_track_ids.clear();
+                }
+            }
+        }
+
+        if current_id > 0 || !current_name.is_empty() {
+            playlists.push(Playlist {
+                id: if current_id > 0 { current_id } else { (playlists.len() + 1) as u32 },
+                name: current_name,
+                track_ids: current_track_ids,
+            });
+        }
+
+        playlists
+    }
+
+    #[allow(dead_code)]
+    pub fn parse_njb_track_line(line: &str) -> Option<Track> {
         // Fallback line parser if njb-tracks is formatted as:
         // id: 1 title: "Foo" artist: "Bar" album: "Baz" ...
         if !line.contains("Title:") && !line.contains("title") {
@@ -621,5 +1227,127 @@ mod tests {
         assert!(res.is_ok());
         let status = DjManager::get_status(true);
         assert_eq!(status.owner_name, "My DJ New");
+    }
+
+    #[test]
+    fn test_extract_mb_from_usage_line() {
+        assert_eq!(
+            DjManager::extract_mb_from_usage_line("Total bytes on jukebox: 15000000000 (14305 MB)"),
+            Some(14305)
+        );
+        assert_eq!(
+            DjManager::extract_mb_from_usage_line("Free bytes on jukebox: 11000000000 (10490 MB)"),
+            Some(10490)
+        );
+        assert_eq!(
+            DjManager::extract_mb_from_usage_line("Total bytes on jukebox: 20000000000 (19073 MB)"),
+            Some(19073)
+        );
+        assert_eq!(
+            DjManager::extract_mb_from_usage_line("Total bytes on jukebox: 15000000000"),
+            Some(14305)
+        );
+        assert_eq!(DjManager::extract_mb_from_usage_line("Random error text"), None);
+    }
+
+    #[test]
+    fn test_extract_owner_from_getowner_output() {
+        let stdout = "Owner string: Chris Yuska\n";
+        assert_eq!(
+            DjManager::extract_owner_from_getowner_output(stdout),
+            Some("Chris Yuska".to_string())
+        );
+
+        let failure = "could not locate any jukeboxes\n";
+        assert_eq!(DjManager::extract_owner_from_getowner_output(failure), None);
+    }
+
+    #[test]
+    fn test_parse_handshake_output() {
+        let stdout = r#"
+            Device 1:
+                Product name: Dell Digital Jukebox
+                Firmware: 1.10.05
+                Battery level: 92%
+                Battery is charging
+        "#;
+        let (prod, fw, bat, chg) = DjManager::parse_handshake_output(stdout);
+        assert_eq!(prod, Some("Dell Digital Jukebox".to_string()));
+        assert_eq!(fw, Some("v1.10.05".to_string()));
+        assert_eq!(bat, Some(92));
+        assert_eq!(chg, Some(true));
+    }
+
+    #[test]
+    fn test_parse_njb_tracks_output() {
+        let stdout = r#"
+ID: 101
+TITLE: All The Small Things
+ARTIST: blink-182
+ALBUM: Enema of the State
+GENRE: Pop Punk
+YEAR: 1999
+TRACK NUM: 8
+LENGTH: 168
+FILE SIZE: 4038656
+CODEC: MP3
+----------------------------------
+ID: 102
+UNI_TITLE: What's My Age Again?
+UNI_ARTIST: blink-182
+UNI_ALBUM: Enema of the State
+UNI_GENRE: Pop Punk
+YEAR: 1999
+TRACK NUM: 5
+LENGTH: 148
+FILE SIZE: 3550000
+CODEC: MP3
+----------------------------------
+In total: 2 tracks.
+"#;
+        let tracks = DjManager::parse_njb_tracks_output(stdout);
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].id, 101);
+        assert_eq!(tracks[0].title, "All The Small Things");
+        assert_eq!(tracks[0].artist, "blink-182");
+        assert_eq!(tracks[0].album, "Enema of the State");
+        assert_eq!(tracks[0].year, 1999);
+        assert_eq!(tracks[0].track_nr, 8);
+        assert_eq!(tracks[0].length_sec, 168);
+        assert_eq!(tracks[0].filesize_bytes, 4038656);
+        assert_eq!(tracks[0].codec, "MP3");
+
+        assert_eq!(tracks[1].id, 102);
+        assert_eq!(tracks[1].title, "What's My Age Again?");
+        assert_eq!(tracks[1].artist, "blink-182");
+    }
+
+    #[test]
+    fn test_parse_njb_playlists_output() {
+        let stdout = r#"
+Playlist: 90s Hits
+ID:       1
+Tracks:   2
+State:    0
+    1 - track ID 101
+    2 - track ID 102
+----------------------------------
+Playlist: Road Trip
+ID:       2
+Tracks:   1
+State:    0
+    1 - track ID 101
+----------------------------------
+Total: 2 playlists
+"#;
+        let playlists = DjManager::parse_njb_playlists_output(stdout);
+        assert_eq!(playlists.len(), 2);
+        assert_eq!(playlists[0].id, 1);
+        assert_eq!(playlists[0].name, "90s Hits");
+        assert_eq!(playlists[0].track_ids, vec![101, 102]);
+
+        assert_eq!(playlists[1].id, 2);
+        assert_eq!(playlists[1].name, "Road Trip");
+        assert_eq!(playlists[1].track_ids, vec![101]);
     }
 }
