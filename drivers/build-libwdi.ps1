@@ -35,11 +35,13 @@ try {
         }
     }
 
-    # 3. Remove installer_arm64 from libwdi.sln
+    # 3. Remove installer_arm64 and zadig from libwdi.sln
     if (Test-Path "libwdi.sln") {
         $sln = Get-Content "libwdi.sln" -Raw
-        $sln = $sln -replace '(?m)^Project\("\{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942\}"\) = "installer_arm64".*?EndProject\r?\n', ''
+        $sln = $sln -replace '(?s)Project\("\{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942\}"\)\s*=\s*"installer_arm64".*?EndProject\r?\n', ''
+        $sln = $sln -replace '(?s)Project\("\{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942\}"\)\s*=\s*"zadig".*?EndProject\r?\n', ''
         $sln = $sln -replace '(?m)^\s*\{6AC16F78-F266-4AE0-BD63-550A55F54C15\}.*\r?\n', ''
+        $sln = $sln -replace '(?m)^\s*\{F7F7842F-2912-454E-ADF5-0B22987946E2\}.*\r?\n', ''
         Set-Content "libwdi.sln" $sln
     }
 
@@ -48,10 +50,9 @@ try {
         (Get-Content $_.FullName) -replace '<PlatformToolset>v143</PlatformToolset>', '<PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>' | Set-Content $_.FullName
     }
 
-    # 5. Build wdi-simple via libwdi.sln (solution mapping ensures Win32-only embedder/installer_x86 are mapped to Win32)
-    # Note: In MSBuild, projects in solution folders are targeted as "SolutionFolder\ProjectName:Target"
-    Write-Host "Compiling examples\wdi-simple via libwdi.sln ($Configuration | $Platform)..."
-    msbuild libwdi.sln /t:examples\wdi-simple:Build /p:Configuration=$Configuration /p:Platform=$Platform
+    # 5. Build solution directly without /t switch (libwdi.sln maps Win32-only embedder/installer_x86 to Win32 and others to x64)
+    Write-Host "Compiling libwdi.sln ($Configuration | $Platform)..."
+    msbuild libwdi.sln /p:Configuration=$Configuration /p:Platform=$Platform /v:minimal
 
     $wdiExe = Get-ChildItem -Filter "wdi-simple.exe" -Recurse | Select-Object -First 1
     if ($wdiExe) {
