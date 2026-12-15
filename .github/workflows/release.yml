@@ -206,6 +206,14 @@ jobs:
             Write-Error "wdi-simple.exe was not found after building libwdi"
           }
 
+      # Build and bundle libnjb CLI binaries for Windows (x64)
+      - name: Build libnjb CLI utilities for Windows
+        if: startsWith(matrix.platform, 'windows')
+        shell: pwsh
+        run: |
+          & .\drivers\build-libnjb.ps1
+          Get-ChildItem src-tauri\binaries
+
       - name: Install frontend dependencies
         run: npm ci
 
