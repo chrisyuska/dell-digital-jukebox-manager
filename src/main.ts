@@ -107,12 +107,23 @@ async function refreshDriverStatus() {
 
 // Refresh Data Functions
 let isRefreshingStatus = false;
+let lastConnectedHardwareState: boolean | null = null;
+
 async function refreshDeviceStatus() {
   if (isRefreshingStatus) return;
   isRefreshingStatus = true;
   try {
     currentStatus = await bridge.getDeviceStatus();
     updateStatusUI(currentStatus);
+
+    // If hardware just connected or disconnected, automatically trigger library refresh
+    const isHw = !currentStatus.is_simulated && currentStatus.connected;
+    if (lastConnectedHardwareState !== null && lastConnectedHardwareState !== isHw) {
+      console.log(`Hardware state changed from ${lastConnectedHardwareState} to ${isHw}. Refreshing tracks and playlists.`);
+      refreshTracks();
+      refreshPlaylists();
+    }
+    lastConnectedHardwareState = isHw;
   } catch (err) {
     console.error('Failed to get status:', err);
   } finally {
@@ -470,11 +481,21 @@ function setupEventListeners() {
       const tabId = btn.getAttribute('data-tab');
       if (tabId) {
         document.getElementById(tabId)?.classList.add('active');
+        if (tabId === 'tab-tracks') {
+          refreshTracks();
+        } else if (tabId === 'tab-playlists') {
+          refreshPlaylists();
+        }
       }
     });
   });
 
-  // Track Search
+  // Track Search & Refresh
+  document.getElementById('btn-refresh-tracks')?.addEventListener('click', async () => {
+    showToast('Refreshing tracks from Dell DJ...', 'info', 2000);
+    await refreshTracks();
+  });
+
   const searchInput = document.getElementById('track-search-input');
   searchInput?.addEventListener('input', () => {
     renderTracksTable(currentTracks);

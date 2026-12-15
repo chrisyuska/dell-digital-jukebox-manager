@@ -392,6 +392,11 @@ impl DjManager {
                 if let Some(output) = Self::run_njb("njb-tracks", &["-E"]) {
                     let stdout = String::from_utf8_lossy(&output.stdout);
                     let parsed = Self::parse_njb_tracks_output(&stdout);
+                    log_debug(format!(
+                        "list_tracks: njb-tracks -E returned {} stdout bytes, parsed {} tracks",
+                        output.stdout.len(),
+                        parsed.len()
+                    ));
                     if !parsed.is_empty() {
                         let mut cache = HARDWARE_CACHE.lock().unwrap();
                         cache.tracks = parsed.clone();
@@ -402,6 +407,11 @@ impl DjManager {
                 if let Some(output) = Self::run_njb("njb-tracks", &[]) {
                     let stdout = String::from_utf8_lossy(&output.stdout);
                     let parsed = Self::parse_njb_tracks_output(&stdout);
+                    log_debug(format!(
+                        "list_tracks: njb-tracks fallback returned {} stdout bytes, parsed {} tracks",
+                        output.stdout.len(),
+                        parsed.len()
+                    ));
                     if !parsed.is_empty() {
                         let mut cache = HARDWARE_CACHE.lock().unwrap();
                         cache.tracks = parsed.clone();
@@ -1010,6 +1020,9 @@ impl DjManager {
                         }
                         "CODEC" => {
                             if !val.is_empty() { raw.codec = Some(val); }
+                        }
+                        "BITRATE" => {
+                            // Can be used if present
                         }
                         _ => {}
                     }
