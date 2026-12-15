@@ -15,6 +15,12 @@ pub const DELL_POCKET_DJ_PID: u16 = 0x4501;
 pub const CREATIVE_VENDOR_ID: u16 = 0x041e;
 #[allow(dead_code)]
 pub const CREATIVE_ZEN_XTRA_PID: u16 = 0x4111;
+#[allow(dead_code)]
+pub const CREATIVE_ZEN_TOUCH_PID: u16 = 0x411b;
+#[allow(dead_code)]
+pub const DELL_DJ_2ND_GEN_PID: u16 = 0x4126;
+#[allow(dead_code)]
+pub const DELL_POCKET_DJ_CREATIVE_PID: u16 = 0x4127;
 
 pub struct DjManager;
 
@@ -31,8 +37,8 @@ impl DjManager {
                             if let Ok(desc) = device.device_descriptor() {
                                 let vid = desc.vendor_id();
                                 let pid = desc.product_id();
-                                if (vid == DELL_VENDOR_ID && (pid == DELL_DJ_1ST_GEN_PID || pid == DELL_POCKET_DJ_PID))
-                                    || (vid == CREATIVE_VENDOR_ID && pid == CREATIVE_ZEN_XTRA_PID)
+                                if (vid == DELL_VENDOR_ID)
+                                    || (vid == CREATIVE_VENDOR_ID && (pid & 0xff00) == 0x4100)
                                 {
                                     return true;
                                 }
@@ -51,11 +57,12 @@ impl DjManager {
         // Secondary check via lsusb command on Linux
         #[cfg(target_os = "linux")]
         if let Ok(output) = hidden_command("lsusb").output() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            if stdout.contains("413c:4500")
-                || stdout.contains("413c:4501")
-                || stdout.contains("041e:4111")
-                || stdout.contains("Dell Computer")
+            let stdout_lower = String::from_utf8_lossy(&output.stdout).to_lowercase();
+            if stdout_lower.contains("413c:")
+                || stdout_lower.contains("041e:41")
+                || stdout_lower.contains("dell")
+                || stdout_lower.contains("jukebox")
+                || stdout_lower.contains("nomad")
             {
                 return true;
             }
@@ -81,9 +88,8 @@ impl DjManager {
         {
             let check_cmd = r#"
                 $devs = @(
-                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_413C&PID_4500*" -ErrorAction SilentlyContinue
-                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_413C&PID_4501*" -ErrorAction SilentlyContinue
-                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_041E&PID_4111*" -ErrorAction SilentlyContinue
+                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_413C*" -ErrorAction SilentlyContinue
+                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_041E&PID_41*" -ErrorAction SilentlyContinue
                 ) | Where-Object { $_ -ne $null }
                 if ($devs.Count -gt 0) { Write-Output "FOUND" }
             "#;
@@ -200,13 +206,6 @@ impl DjManager {
                         status.model_name = "Dell Digital Jukebox 20GB (Hardware Connected)".to_string();
                     }
                 }
-
-                // 5. Track count and playlist count from hardware
-                let tracks = Self::list_tracks(false);
-                status.tracks_count = tracks.len();
-
-                let playlists = Self::list_playlists(false);
-                status.playlists_count = playlists.len();
             }
 
             status
@@ -223,6 +222,15 @@ impl DjManager {
 
         if hardware_connected && !force_simulation {
             if Self::has_system_libnjb() {
+                // Pass -E to request extended tags from libnjb
+                if let Ok(output) = hidden_command("njb-tracks").arg("-E").output() {
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    let parsed = Self::parse_njb_tracks_output(&stdout);
+                    if !parsed.is_empty() {
+                        return parsed;
+                    }
+                }
+                // Fallback to standard njb-tracks without -E if -E returned no tracks
                 if let Ok(output) = hidden_command("njb-tracks").output() {
                     let stdout = String::from_utf8_lossy(&output.stdout);
                     return Self::parse_njb_tracks_output(&stdout);
@@ -231,7 +239,7 @@ impl DjManager {
             return Vec::new();
         }
 
-        // Fallback or simulated
+        // Only simulated mode returns simulated placeholder tracks
         let sim = SIMULATOR.lock().unwrap();
         sim.tracks.clone()
     }
