@@ -1,3 +1,4 @@
+#[allow(unused_imports)]
 use crate::protocol::hidden_command;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -114,11 +115,7 @@ impl DriverDetector {
     #[cfg(target_os = "linux")]
     fn check_linux() -> DriverStatus {
         let rule_exists = Path::new("/etc/udev/rules.d/60-dell-dj.rules").exists();
-        let libnjb_exists = hidden_command("which")
-            .arg("njb-ping")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
+        let libnjb_exists = crate::protocol::dell_dj::DjManager::has_system_libnjb();
 
         let driver_installed = rule_exists && libnjb_exists;
 
