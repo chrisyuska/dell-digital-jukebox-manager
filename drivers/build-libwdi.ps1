@@ -26,20 +26,30 @@ try {
         (Get-Content msvc\config.h) -replace '#define OPT_ARM', '//#define OPT_ARM' | Set-Content msvc\config.h
     }
 
-    # 2. Remove installer_arm64 dependency from libwdi_static.vcxproj
-    if (Test-Path "libwdi\.msvc\libwdi_static.vcxproj") {
-        $content = Get-Content "libwdi\.msvc\libwdi_static.vcxproj" -Raw
-        $content = $content -replace '(?s)<ProjectReference Include="installer_arm64\.vcxproj">.*?</ProjectReference>', ''
-        Set-Content "libwdi\.msvc\libwdi_static.vcxproj" $content
+    # 2. Remove installer_arm64 dependency from libwdi project files
+    @("libwdi\.msvc\libwdi_static.vcxproj", "libwdi\.msvc\libwdi_dll.vcxproj") | ForEach-Object {
+        if (Test-Path $_) {
+            $content = Get-Content $_ -Raw
+            $content = $content -replace '(?s)<ProjectReference Include="installer_arm64\.vcxproj">.*?</ProjectReference>', ''
+            Set-Content $_ $content
+        }
     }
 
-    # 3. Retarget toolset to $(DefaultPlatformToolset) so it compiles cleanly on any MSVC version
+    # 3. Remove installer_arm64 from libwdi.sln
+    if (Test-Path "libwdi.sln") {
+        $sln = Get-Content "libwdi.sln" -Raw
+        $sln = $sln -replace '(?m)^Project\("\{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942\}"\) = "installer_arm64".*?EndProject\r?\n', ''
+        $sln = $sln -replace '(?m)^\s*\{6AC16F78-F266-4AE0-BD63-550A55F54C15\}.*\r?\n', ''
+        Set-Content "libwdi.sln" $sln
+    }
+
+    # 4. Retarget toolset to $(DefaultPlatformToolset) so it compiles cleanly on any MSVC version
     Get-ChildItem -Recurse -Filter "*.vcxproj" | ForEach-Object {
         (Get-Content $_.FullName) -replace '<PlatformToolset>v143</PlatformToolset>', '<PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>' | Set-Content $_.FullName
     }
 
-    Write-Host "Compiling wdi-simple.vcxproj via msbuild ($Configuration | $Platform)..."
-    msbuild examples\.msvc\wdi-simple.vcxproj /p:Configuration=$Configuration /p:Platform=$Platform
+    Write-Host "Compiling wdi-simple via libwdi.sln ($Configuration | $Platform)..."
+    msbuild libwdi.sln /t:wdi-simple /p:Configuration=$Configuration /p:Platform=$Platform
 
     $wdiExe = Get-ChildItem -Filter "wdi-simple.exe" -Recurse | Select-Object -First 1
     if ($wdiExe) {

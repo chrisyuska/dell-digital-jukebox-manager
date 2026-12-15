@@ -102,21 +102,31 @@ jobs:
             (Get-Content msvc\config.h) -replace '#define OPT_ARM', '//#define OPT_ARM' | Set-Content msvc\config.h
           }
 
-          # 2. Remove installer_arm64 dependency from libwdi_static.vcxproj
-          if (Test-Path "libwdi\.msvc\libwdi_static.vcxproj") {
-            $content = Get-Content "libwdi\.msvc\libwdi_static.vcxproj" -Raw
-            $content = $content -replace '(?s)<ProjectReference Include="installer_arm64\.vcxproj">.*?</ProjectReference>', ''
-            Set-Content "libwdi\.msvc\libwdi_static.vcxproj" $content
+          # 2. Remove installer_arm64 dependency from libwdi project files
+          @("libwdi\.msvc\libwdi_static.vcxproj", "libwdi\.msvc\libwdi_dll.vcxproj") | ForEach-Object {
+            if (Test-Path $_) {
+              $content = Get-Content $_ -Raw
+              $content = $content -replace '(?s)<ProjectReference Include="installer_arm64\.vcxproj">.*?</ProjectReference>', ''
+              Set-Content $_ $content
+            }
           }
 
-          # 3. Retarget toolset to $(DefaultPlatformToolset) so it compiles cleanly on any MSVC version
+          # 3. Remove installer_arm64 from libwdi.sln
+          if (Test-Path "libwdi.sln") {
+            $sln = Get-Content "libwdi.sln" -Raw
+            $sln = $sln -replace '(?m)^Project\("\{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942\}"\) = "installer_arm64".*?EndProject\r?\n', ''
+            $sln = $sln -replace '(?m)^\s*\{6AC16F78-F266-4AE0-BD63-550A55F54C15\}.*\r?\n', ''
+            Set-Content "libwdi.sln" $sln
+          }
+
+          # 4. Retarget toolset to $(DefaultPlatformToolset) so it compiles cleanly on any MSVC version
           Get-ChildItem -Recurse -Filter "*.vcxproj" | ForEach-Object {
             (Get-Content $_.FullName) -replace '<PlatformToolset>v143</PlatformToolset>', '<PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>' | Set-Content $_.FullName
           }
 
-          # 4. Build wdi-simple.vcxproj directly (only targets x64 wdi-simple and its dependencies)
-          Write-Host "Building wdi-simple.vcxproj..."
-          msbuild examples\.msvc\wdi-simple.vcxproj /p:Configuration=Release /p:Platform=x64
+          # 5. Build wdi-simple via libwdi.sln (solution mapping ensures Win32-only embedder/installer_x86 are mapped to Win32)
+          Write-Host "Building wdi-simple via libwdi.sln..."
+          msbuild libwdi.sln /t:wdi-simple /p:Configuration=Release /p:Platform=x64
 
           Pop-Location
           New-Item -ItemType Directory -Force -Path drivers | Out-Null
