@@ -126,6 +126,8 @@ async function refreshTracks() {
     const bIdx = currentTracks.findIndex(t => t.title === 'The Blue Channel');
     if (bIdx !== -1 && activeTrackIndex === 0) {
       activeTrackIndex = bIdx;
+    } else if (currentTracks.length > 0 && (bIdx === -1 || activeTrackIndex >= currentTracks.length)) {
+      activeTrackIndex = 0;
     }
     renderTracksTable(currentTracks);
     updateStorageBar();
@@ -178,6 +180,15 @@ function updateStatusUI(status: DeviceStatus) {
   }
   if (firmwareEl) {
     firmwareEl.textContent = status.firmware_version;
+  }
+
+  const badgeEl = document.querySelector('.gen-badge');
+  if (badgeEl && !status.is_simulated) {
+    if (status.model_name.includes('15GB')) {
+      badgeEl.textContent = '15GB (1st Gen)';
+    } else if (status.model_name.includes('20GB')) {
+      badgeEl.textContent = '20GB (1st Gen)';
+    }
   }
 
   updateStorageBar();
@@ -573,7 +584,8 @@ function setupEventListeners() {
   document.getElementById('btn-new-playlist')?.addEventListener('click', async () => {
     const name = prompt('Enter a name for the new playlist:');
     if (name && name.trim()) {
-      await bridge.createPlaylist(name.trim(), [1, 2]);
+      const initialTrackIds = currentTracks.length > 0 ? [currentTracks[0].id] : [];
+      await bridge.createPlaylist(name.trim(), initialTrackIds);
       await refreshPlaylists();
     }
   });

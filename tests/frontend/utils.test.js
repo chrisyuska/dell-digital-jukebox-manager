@@ -146,6 +146,14 @@ test('calculateStorage correctly breaks down audio, system, and free space', () 
   assert.equal(stats.totalGb, '19.5');
   assert.equal(stats.hddLabelGb, 20);
 
+  // 15GB Dell DJ actual capacity test (~14,305 MB)
+  const stats15Gb = calculateStorage(tracks, 14_305, 11_000);
+  assert.equal(stats15Gb.totalMb, 14_305);
+  assert.equal(stats15Gb.freeMb, 11_000);
+  assert.equal(stats15Gb.hddLabelGb, 15);
+  assert.equal(stats15Gb.freeGb, '10.7');
+  assert.equal(stats15Gb.totalGb, '14.0');
+
   // Edge cases
   const edgeStats = calculateStorage([], 0, -10);
   assert.equal(edgeStats.totalMb, 1);

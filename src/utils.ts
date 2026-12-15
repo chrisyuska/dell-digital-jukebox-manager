@@ -150,7 +150,12 @@ export function calculateStorage(tracks: Track[], totalMb: number, freeMb: numbe
 
   const freeGb = (safeFreeMb / 1024).toFixed(1);
   const totalGb = (safeTotalMb / 1024).toFixed(1);
-  const hddLabelGb = Math.round(safeTotalMb / 1000);
+  let hddLabelGb = Math.round(safeTotalMb / 1000);
+  if (safeTotalMb >= 13500 && safeTotalMb <= 16500) {
+    hddLabelGb = 15;
+  } else if (safeTotalMb >= 18500 && safeTotalMb <= 21500) {
+    hddLabelGb = 20;
+  }
 
   return {
     totalMb: safeTotalMb,
