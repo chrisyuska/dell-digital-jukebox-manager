@@ -32,7 +32,7 @@ jobs:
       matrix:
         include:
           # Windows x64: Builds NSIS (.exe) and MSI (.msi) installers
-          - platform: 'windows-latest'
+          - platform: 'windows-2022'
             name: 'windows-x64'
             args: '--bundles msi,nsis'
 
@@ -83,19 +83,42 @@ jobs:
 
       # Setup MSVC developer tools on Windows for compiling libwdi
       - name: Setup MSVC developer environment
-        if: matrix.platform == 'windows-latest'
+        if: startsWith(matrix.platform, 'windows')
         uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
 
       # Build libwdi (wdi-simple.exe) so Windows installer & app bundle the WinUSB self-signing engine
       - name: Build libwdi wdi-simple.exe
-        if: matrix.platform == 'windows-latest'
+        if: startsWith(matrix.platform, 'windows')
         shell: pwsh
         run: |
           Write-Host "Cloning pbatard/libwdi repository..."
           git clone --depth 1 https://github.com/pbatard/libwdi.git libwdi-src
-          cd libwdi-src
-          msbuild libwdi.sln /p:Configuration=Release /p:Platform=x64
-          cd ..
+          Push-Location libwdi-src
+
+          # 1. Disable ARM64 support in config.h (standard runners have x86/x64 tools only)
+          if (Test-Path "msvc\config.h") {
+            (Get-Content msvc\config.h) -replace '#define OPT_ARM', '//#define OPT_ARM' | Set-Content msvc\config.h
+          }
+
+          # 2. Remove installer_arm64 dependency from libwdi_static.vcxproj
+          if (Test-Path "libwdi\.msvc\libwdi_static.vcxproj") {
+            $content = Get-Content "libwdi\.msvc\libwdi_static.vcxproj" -Raw
+            $content = $content -replace '(?s)<ProjectReference Include="installer_arm64\.vcxproj">.*?</ProjectReference>', ''
+            Set-Content "libwdi\.msvc\libwdi_static.vcxproj" $content
+          }
+
+          # 3. Retarget toolset to $(DefaultPlatformToolset) so it compiles cleanly on any MSVC version
+          Get-ChildItem -Recurse -Filter "*.vcxproj" | ForEach-Object {
+            (Get-Content $_.FullName) -replace '<PlatformToolset>v143</PlatformToolset>', '<PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>' | Set-Content $_.FullName
+          }
+
+          # 4. Build wdi-simple.vcxproj directly (only targets x64 wdi-simple and its dependencies)
+          Write-Host "Building wdi-simple.vcxproj..."
+          msbuild examples\.msvc\wdi-simple.vcxproj /p:Configuration=Release /p:Platform=x64
+
+          Pop-Location
           New-Item -ItemType Directory -Force -Path drivers | Out-Null
           $wdiExe = Get-ChildItem -Path libwdi-src -Filter "wdi-simple.exe" -Recurse | Select-Object -First 1
           if ($wdiExe) {
@@ -103,7 +126,7 @@ jobs:
             Copy-Item $wdiExe.FullName drivers\wdi-simple.exe -Force
             Write-Host "Staged drivers\wdi-simple.exe successfully"
           } else {
-            Write-Warning "wdi-simple.exe was not found after building libwdi"
+            Write-Error "wdi-simple.exe was not found after building libwdi"
           }
 
       - name: Install frontend dependencies

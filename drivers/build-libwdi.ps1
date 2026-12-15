@@ -21,8 +21,25 @@ if (-not (Test-Path $buildDir)) {
 
 Push-Location $buildDir
 try {
-    Write-Host "Compiling libwdi.sln via msbuild ($Configuration | $Platform)..."
-    msbuild libwdi.sln /p:Configuration=$Configuration /p:Platform=$Platform
+    # 1. Disable ARM64 support in config.h
+    if (Test-Path "msvc\config.h") {
+        (Get-Content msvc\config.h) -replace '#define OPT_ARM', '//#define OPT_ARM' | Set-Content msvc\config.h
+    }
+
+    # 2. Remove installer_arm64 dependency from libwdi_static.vcxproj
+    if (Test-Path "libwdi\.msvc\libwdi_static.vcxproj") {
+        $content = Get-Content "libwdi\.msvc\libwdi_static.vcxproj" -Raw
+        $content = $content -replace '(?s)<ProjectReference Include="installer_arm64\.vcxproj">.*?</ProjectReference>', ''
+        Set-Content "libwdi\.msvc\libwdi_static.vcxproj" $content
+    }
+
+    # 3. Retarget toolset to $(DefaultPlatformToolset) so it compiles cleanly on any MSVC version
+    Get-ChildItem -Recurse -Filter "*.vcxproj" | ForEach-Object {
+        (Get-Content $_.FullName) -replace '<PlatformToolset>v143</PlatformToolset>', '<PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>' | Set-Content $_.FullName
+    }
+
+    Write-Host "Compiling wdi-simple.vcxproj via msbuild ($Configuration | $Platform)..."
+    msbuild examples\.msvc\wdi-simple.vcxproj /p:Configuration=$Configuration /p:Platform=$Platform
 
     $wdiExe = Get-ChildItem -Filter "wdi-simple.exe" -Recurse | Select-Object -First 1
     if ($wdiExe) {
