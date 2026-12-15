@@ -55,3 +55,7 @@ src-tauri/gen/
 *.sw?
 .DS_Store
 Thumbs.db
+
+# libwdi build temp folders
+libwdi-src/
+libwdi-build/

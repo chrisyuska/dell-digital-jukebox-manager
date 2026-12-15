@@ -81,6 +81,31 @@ jobs:
             libfuse2 \
             libssl-dev
 
+      # Setup MSVC developer tools on Windows for compiling libwdi
+      - name: Setup MSVC developer environment
+        if: matrix.platform == 'windows-latest'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      # Build libwdi (wdi-simple.exe) so Windows installer & app bundle the WinUSB self-signing engine
+      - name: Build libwdi wdi-simple.exe
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          Write-Host "Cloning pbatard/libwdi repository..."
+          git clone --depth 1 https://github.com/pbatard/libwdi.git libwdi-src
+          cd libwdi-src
+          msbuild libwdi.sln /p:Configuration=Release /p:Platform=x64
+          cd ..
+          New-Item -ItemType Directory -Force -Path drivers | Out-Null
+          $wdiExe = Get-ChildItem -Path libwdi-src -Filter "wdi-simple.exe" -Recurse | Select-Object -First 1
+          if ($wdiExe) {
+            Write-Host "Found compiled libwdi tool: $($wdiExe.FullName)"
+            Copy-Item $wdiExe.FullName drivers\wdi-simple.exe -Force
+            Write-Host "Staged drivers\wdi-simple.exe successfully"
+          } else {
+            Write-Warning "wdi-simple.exe was not found after building libwdi"
+          }
+
       - name: Install frontend dependencies
         run: npm ci
 

@@ -25,11 +25,13 @@ The 1st-generation Dell DJ speaks Creative's proprietary PDE protocol over USB s
 
 Original Windows XP drivers from 2003 are 32-bit only. Modern Windows communicates with the Dell DJ via Microsoft's built-in **WinUSB** driver:
 
-- **Automatic (In-App)**: The app detects the device and installs the driver with one click. No third-party downloads are required.
-- **Manual (Command Prompt)**: Run in an Administrator Command Prompt:
+- **Installer Integration**: The Windows NSIS installer automatically configures and self-signs the WinUSB driver using the **libwdi** engine.
+- **Automatic (In-App)**: The app detects the device and installs the driver with 1-click.
+- **Manual (Command Prompt)**: Run with Administrator privileges:
   ```cmd
-  pnputil /add-driver drivers\dell_dj_winusb.inf /install
+  drivers\wdi-simple.exe -n "Dell Digital Jukebox 1st Gen (15GB/20GB)" -m "Dell" -v 0x413C -p 0x4500 -t 0
   ```
+  *(For Pocket DJ use `-p 0x4501`; for Creative Zen use `-v 0x041E -p 0x4111`)*
 
 ---
 
