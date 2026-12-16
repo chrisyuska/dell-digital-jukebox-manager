@@ -52,6 +52,47 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # Synchronize version in package.json, Cargo.toml, and tauri.conf.json with the release tag
+      - name: Synchronize version from release tag
+        id: sync-version
+        shell: bash
+        run: |
+          RAW_TAG="${{ inputs.tag_name || github.ref_name }}"
+          # Strip leading 'v' if present (e.g. v0.1.21 -> 0.1.21)
+          CLEAN_VERSION="${RAW_TAG#v}"
+          # If not valid semver (e.g. branch push like 'main'), fallback to version in tauri.conf.json
+          if [[ ! "$CLEAN_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            CLEAN_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version || '1.0.0'")
+          fi
+          FULL_TAG="v${CLEAN_VERSION}"
+          echo "Setting release version to: ${CLEAN_VERSION} (tag: ${FULL_TAG})"
+          echo "clean_version=${CLEAN_VERSION}" >> $GITHUB_OUTPUT
+          echo "full_tag=${FULL_TAG}" >> $GITHUB_OUTPUT
+
+          # Update package.json
+          node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            pkg.version = '${CLEAN_VERSION}';
+            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          "
+
+          # Update src-tauri/tauri.conf.json
+          node -e "
+            const fs = require('fs');
+            const tauri = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+            tauri.version = '${CLEAN_VERSION}';
+            fs.writeFileSync('src-tauri/tauri.conf.json', JSON.stringify(tauri, null, 2) + '\n');
+          "
+
+          # Update Cargo.toml
+          node -e "
+            const fs = require('fs');
+            let cargo = fs.readFileSync('Cargo.toml', 'utf8');
+            cargo = cargo.replace(/^version\s*=\s*\"[^\"]+\"/m, 'version = \"${CLEAN_VERSION}\"');
+            fs.writeFileSync('Cargo.toml', cargo);
+          "
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -234,10 +275,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ inputs.tag_name != '' && inputs.tag_name || 'v__VERSION__' }}
-          releaseName: ${{ inputs.tag_name != '' && inputs.tag_name || 'v__VERSION__' }}
+          tagName: ${{ steps.sync-version.outputs.full_tag }}
+          releaseName: 'Dell Digital Jukebox Manager ${{ steps.sync-version.outputs.full_tag }}'
           releaseBody: |
-            ## Dell Digital Jukebox Manager v__VERSION__
+            ## Dell Digital Jukebox Manager ${{ steps.sync-version.outputs.full_tag }}
 
             Music manager for the 1st Generation Dell Digital Jukebox (Dell DJ 15 / DJ 20).
 
