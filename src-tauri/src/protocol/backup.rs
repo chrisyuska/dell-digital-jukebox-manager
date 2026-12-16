@@ -211,7 +211,9 @@ fn write_playlists(dest: &Path, playlists: &[Playlist], all_tracks: &[Track], ma
         for id in &pl.track_ids {
             let Some(track) = by_id.get(id) else { continue };
             let Some(rel) = manifest.tracks.get(&manifest_key(track)) else { continue };
-            lines.push(format!("#EXTINF:{},{} - {}", track.length_sec, track.artist, track.title));
+            // -1: length unknown (the M3U convention)
+            let secs = if track.length_sec > 0 { i64::from(track.length_sec) } else { -1 };
+            lines.push(format!("#EXTINF:{},{} - {}", secs, track.artist, track.title));
             // Relative to the Playlists folder, with this system's separators
             let rel_native = rel.replace('/', std::path::MAIN_SEPARATOR_STR);
             lines.push(format!("..{}{}", std::path::MAIN_SEPARATOR, rel_native));

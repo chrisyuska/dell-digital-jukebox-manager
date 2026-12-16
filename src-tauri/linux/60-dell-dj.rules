@@ -1,0 +1,11 @@
+# Dell Digital Jukebox players (made by Creative, so they use Creative's USB vendor ID).
+# Lets the user logged in at the computer use the player without sudo.
+# Installed by the .deb package; for other installs copy it to /etc/udev/rules.d/ and run:
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+
+# Dell Digital Jukebox (1st generation, 15 GB / 20 GB)
+SUBSYSTEM=="usb", ATTR{idVendor}=="041e", ATTR{idProduct}=="4111", TAG+="uaccess"
+# Dell Digital Jukebox (2nd generation)
+SUBSYSTEM=="usb", ATTR{idVendor}=="041e", ATTR{idProduct}=="4126", TAG+="uaccess"
+# Dell Pocket DJ
+SUBSYSTEM=="usb", ATTR{idVendor}=="041e", ATTR{idProduct}=="4127", TAG+="uaccess"

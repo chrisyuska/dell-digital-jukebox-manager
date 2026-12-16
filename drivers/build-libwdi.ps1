@@ -1,5 +1,9 @@
-# PowerShell script to clone and build libwdi (wdi-simple.exe) locally for Windows
+# Builds libwdi's wdi-simple.exe (x64) with only the libusb-win32 driver embedded, and copies it to
+# drivers\wdi-simple.exe. The app and the installer use it to give the player that driver, which the
+# bundled libnjb tools need. Run from a Visual Studio developer prompt (msbuild on PATH).
 param(
+    # libwdi commit to build: pinned so a release can't silently pick up new upstream code
+    [string]$LibwdiCommit = "30df0c0e051b0132c4b9ebed8c054bc8eb3aaaec",
     [string]$Configuration = "Release",
     [string]$Platform = "x64"
 )
@@ -7,94 +11,42 @@ param(
 $ErrorActionPreference = "Stop"
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptDir
-$buildDir = Join-Path $repoRoot "libwdi-build"
-$driversDir = Join-Path $repoRoot "drivers"
+$workDir = Join-Path $repoRoot "libwdi-build"
+$srcDir = Join-Path $workDir "libwdi"
 
-Write-Host "Building libwdi (wdi-simple.exe)..." -ForegroundColor Cyan
+. (Join-Path $scriptDir "common.ps1")
 
-if (-not (Test-Path $buildDir)) {
-    Write-Host "Cloning libwdi from GitHub..."
-    git clone --depth 1 https://github.com/pbatard/libwdi.git $buildDir
-} else {
-    Write-Host "Using existing libwdi checkout in $buildDir"
-}
+New-Item -ItemType Directory -Force -Path $workDir | Out-Null
 
-Push-Location $buildDir
+# 1. libwdi source at the pinned commit
+if (Test-Path $srcDir) { Remove-Item -Recurse -Force $srcDir }
+New-Item -ItemType Directory -Force -Path $srcDir | Out-Null
+Invoke-Native git -C $srcDir init --quiet
+Invoke-Native git -C $srcDir fetch --quiet --depth 1 https://github.com/pbatard/libwdi.git $LibwdiCommit
+Invoke-Native git -C $srcDir checkout --quiet FETCH_HEAD
+
+# 2. libusb-win32 1.2.7.3: the driver files wdi-simple embeds
+$libusbDir = Expand-VerifiedZip `
+    -Url "https://downloads.sourceforge.net/project/libusb-win32/libusb-win32-releases/1.2.7.3/libusb-win32-bin-1.2.7.3.zip" `
+    -Sha256 $LibusbWin32Sha256 `
+    -Destination $workDir `
+    -FolderName "libusb-win32-bin-1.2.7.3"
+
+Push-Location $srcDir
 try {
-    $currentDir = (Get-Location).Path
-
-    # 1. Download and extract WDK redistributable for WinUSB coinstaller files (WdfCoInstaller / WinUSBCoInstaller)
-    $wdkMsi = Join-Path $currentDir "wdk-redist.msi"
-    $wdkOut = Join-Path $currentDir "wdk"
-    if (-not (Test-Path (Join-Path $wdkOut "redist"))) {
-        Write-Host "Downloading WDK redistributable..."
-        if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-            & curl.exe -L "https://go.microsoft.com/fwlink/p/?LinkID=253170" -o $wdkMsi
-        } else {
-            Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkID=253170" -OutFile $wdkMsi
-        }
-
-        Write-Host "Extracting WDK redistributable via msiexec..."
-        $msiProc = Start-Process -FilePath "msiexec.exe" -ArgumentList "/a", "`"$wdkMsi`"", "/qn", "TARGETDIR=`"$wdkOut`"" -Wait -NoNewWindow -PassThru
-        if ($msiProc.ExitCode -ne 0) {
-            throw "msiexec extraction failed with exit code $($msiProc.ExitCode)"
-        }
+    # 3. Embed only libusb-win32: no WinUSB (needs the WDK redistributable) or libusbK, no ARM64
+    $libusbPath = $libusbDir.Replace('\', '/')
+    $cfg = Get-Content "msvc\config.h" -Raw
+    $cfg = $cfg -replace '(?m)^\s*#\s*define\s+WDK_DIR\s+.*', '// WinUSB not embedded'
+    $cfg = $cfg -replace '(?m)^\s*#\s*define\s+LIBUSB0_DIR\s+.*', "#define LIBUSB0_DIR `"$libusbPath`""
+    $cfg = $cfg -replace '(?m)^\s*#\s*define\s+LIBUSBK_DIR\s+.*', '// libusbK not embedded'
+    $cfg = $cfg -replace '(?m)^\s*#\s*define\s+OPT_ARM\b.*', '// no ARM64'
+    if ($cfg -notmatch [regex]::Escape("#define LIBUSB0_DIR `"$libusbPath`"")) {
+        throw "Couldn't configure msvc\config.h: libwdi's layout has changed"
     }
+    Set-Content "msvc\config.h" $cfg
 
-    # 2. Locate extracted coinstallers and organize into standard redist hierarchy
-    $wdfFiles = Get-ChildItem -Path $wdkOut -Filter "WdfCoInstaller01011.dll" -Recurse
-    if (-not $wdfFiles) {
-        throw "WdfCoInstaller01011.dll was not found after extracting wdk-redist.msi"
-    }
-    $wdf64 = $wdfFiles | Where-Object { $_.FullName -like "*x64*" -or $_.FullName -like "*amd64*" -or $_.Length -gt 1700000 } | Select-Object -First 1
-    $wdf86 = $wdfFiles | Where-Object { $_.FullName -ne $wdf64.FullName } | Select-Object -First 1
-
-    $winusbFiles = Get-ChildItem -Path $wdkOut -Filter "winusbcoinstaller2.dll" -Recurse
-    $winusb64 = $winusbFiles | Where-Object { $_.FullName -like "*x64*" -or $_.FullName -like "*amd64*" -or $_.Length -gt 900000 } | Select-Object -First 1
-    $winusb86 = $winusbFiles | Where-Object { $_.FullName -ne $winusb64.FullName } | Select-Object -First 1
-
-    $redistDir = Get-ChildItem -Path $wdkOut -Directory -Filter "redist" -Recurse | Select-Object -First 1
-    if (-not $redistDir) {
-        $redistDir = New-Item -ItemType Directory -Force -Path (Join-Path $wdkOut "redist")
-    }
-    $wdkPath = $redistDir.Parent.FullName.Replace('\', '/')
-    Write-Host "Configuring WDK coinstallers in $wdkPath/redist..."
-
-    function Copy-SafeItem($source, $destination) {
-        if ($source -and (Test-Path $source)) {
-            $destDir = Split-Path -Parent $destination
-            if (-not (Test-Path $destDir)) { New-Item -ItemType Directory -Force -Path $destDir | Out-Null }
-            $srcPath = (Get-Item $source).FullName
-            if (Test-Path $destination) {
-                $dstPath = (Get-Item $destination).FullName
-                if ($srcPath -eq $dstPath) { return }
-            }
-            Copy-Item -Path $source -Destination $destination -Force
-        }
-    }
-
-    foreach ($sub in @("wdf\x64", "wdf\amd64", "winusb\x64", "winusb\amd64")) {
-        $dir = Join-Path $redistDir.FullName $sub
-        if ($wdf64) { Copy-SafeItem $wdf64.FullName (Join-Path $dir "WdfCoInstaller01011.dll") }
-        if ($winusb64) { Copy-SafeItem $winusb64.FullName (Join-Path $dir "winusbcoinstaller2.dll") }
-    }
-    foreach ($sub in @("wdf\x86", "winusb\x86")) {
-        $dir = Join-Path $redistDir.FullName $sub
-        if ($wdf86) { Copy-SafeItem $wdf86.FullName (Join-Path $dir "WdfCoInstaller01011.dll") }
-        if ($winusb86) { Copy-SafeItem $winusb86.FullName (Join-Path $dir "winusbcoinstaller2.dll") }
-    }
-
-    # 3. Configure msvc\config.h (point WDK_DIR to extracted files; disable unused drivers and ARM64)
-    if (Test-Path "msvc\config.h") {
-        $cfg = Get-Content "msvc\config.h" -Raw
-        $cfg = $cfg -replace '(?m)^\s*#\s*define\s+WDK_DIR\s+.*', "#define WDK_DIR `"$wdkPath`""
-        $cfg = $cfg -replace '(?m)^\s*#\s*define\s+LIBUSB0_DIR\s+.*', '//#define LIBUSB0_DIR'
-        $cfg = $cfg -replace '(?m)^\s*#\s*define\s+LIBUSBK_DIR\s+.*', '//#define LIBUSBK_DIR'
-        $cfg = $cfg -replace '(?m)^\s*#\s*define\s+OPT_ARM\b', '//#define OPT_ARM'
-        Set-Content "msvc\config.h" $cfg
-    }
-
-    # 4. Remove installer_arm64 dependency from libwdi project files
+    # 4. Drop the ARM64 installer and Zadig from the build
     @("libwdi\.msvc\libwdi_static.vcxproj", "libwdi\.msvc\libwdi_dll.vcxproj") | ForEach-Object {
         if (Test-Path $_) {
             $content = Get-Content $_ -Raw
@@ -102,34 +54,25 @@ try {
             Set-Content $_ $content
         }
     }
+    $sln = Get-Content "libwdi.sln" -Raw
+    $sln = $sln -replace '(?s)Project\("\{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942\}"\)\s*=\s*"installer_arm64".*?EndProject\r?\n', ''
+    $sln = $sln -replace '(?s)Project\("\{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942\}"\)\s*=\s*"zadig".*?EndProject\r?\n', ''
+    $sln = $sln -replace '(?m)^\s*\{6AC16F78-F266-4AE0-BD63-550A55F54C15\}.*\r?\n', ''
+    $sln = $sln -replace '(?m)^\s*\{F7F7842F-2912-454E-ADF5-0B22987946E2\}.*\r?\n', ''
+    Set-Content "libwdi.sln" $sln
 
-    # 5. Remove installer_arm64 and zadig from libwdi.sln
-    if (Test-Path "libwdi.sln") {
-        $sln = Get-Content "libwdi.sln" -Raw
-        $sln = $sln -replace '(?s)Project\("\{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942\}"\)\s*=\s*"installer_arm64".*?EndProject\r?\n', ''
-        $sln = $sln -replace '(?s)Project\("\{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942\}"\)\s*=\s*"zadig".*?EndProject\r?\n', ''
-        $sln = $sln -replace '(?m)^\s*\{6AC16F78-F266-4AE0-BD63-550A55F54C15\}.*\r?\n', ''
-        $sln = $sln -replace '(?m)^\s*\{F7F7842F-2912-454E-ADF5-0B22987946E2\}.*\r?\n', ''
-        Set-Content "libwdi.sln" $sln
-    }
-
-    # 6. Retarget toolset to $(DefaultPlatformToolset) so it compiles cleanly on any MSVC version
+    # 5. Build with whichever MSVC toolset is installed
     Get-ChildItem -Recurse -Filter "*.vcxproj" | ForEach-Object {
         (Get-Content $_.FullName) -replace '<PlatformToolset>v143</PlatformToolset>', '<PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>' | Set-Content $_.FullName
     }
-
-    # 7. Build solution directly without /t switch (libwdi.sln maps Win32-only embedder/installer_x86 to Win32 and others to x64)
-    Write-Host "Compiling libwdi.sln ($Configuration | $Platform)..."
-    msbuild libwdi.sln /p:Configuration=$Configuration /p:Platform=$Platform /v:minimal
+    Write-Host "Building libwdi ($Configuration | $Platform)..."
+    Invoke-Native msbuild libwdi.sln /nologo "/p:Configuration=$Configuration" "/p:Platform=$Platform" /v:minimal
 
     $wdiExe = Get-ChildItem -Filter "wdi-simple.exe" -Recurse | Select-Object -First 1
-    if ($wdiExe) {
-        $dest = Join-Path $driversDir "wdi-simple.exe"
-        Copy-Item $wdiExe.FullName $dest -Force
-        Write-Host "Successfully built and copied wdi-simple.exe to $dest" -ForegroundColor Green
-    } else {
-        throw "wdi-simple.exe was not found after build."
-    }
+    if (-not $wdiExe) { throw "wdi-simple.exe wasn't built" }
+    $dest = Join-Path $scriptDir "wdi-simple.exe"
+    Copy-Item $wdiExe.FullName $dest -Force
+    Write-Host "Built $dest" -ForegroundColor Green
 } finally {
     Pop-Location
 }

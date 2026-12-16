@@ -77,118 +77,152 @@ struct HardwareCache {
     info_attempts: u32,
 }
 
-#[allow(dead_code)]
-pub const DELL_VENDOR_ID: u16 = 0x413c;
-#[allow(dead_code)]
-pub const DELL_DJ_1ST_GEN_PID: u16 = 0x4500;
-#[allow(dead_code)]
-pub const DELL_POCKET_DJ_PID: u16 = 0x4501;
+/// Players this app can talk to, from libnjb's device table (src/base.c in libnjb 2.2.7).
+/// Dell's jukeboxes were made by Creative, so they use Creative's USB vendor ID (0x041E)
+/// and Creative's PDE protocol.
+pub const SUPPORTED_DEVICES: &[(u16, u16, &str)] = &[
+    (0x041e, 0x4111, "Dell Digital Jukebox"),
+    (0x041e, 0x4126, "Dell Digital Jukebox (2nd generation)"),
+    (0x041e, 0x4127, "Dell Pocket DJ"),
+];
 
-#[allow(dead_code)]
-pub const CREATIVE_VENDOR_ID: u16 = 0x041e;
-#[allow(dead_code)]
-pub const CREATIVE_ZEN_XTRA_PID: u16 = 0x4111;
-#[allow(dead_code)]
-pub const CREATIVE_ZEN_TOUCH_PID: u16 = 0x411b;
-#[allow(dead_code)]
-pub const DELL_DJ_2ND_GEN_PID: u16 = 0x4126;
-#[allow(dead_code)]
-pub const DELL_POCKET_DJ_CREATIVE_PID: u16 = 0x4127;
+/// Name of a supported player with this USB vendor/product ID
+pub fn supported_device_name(vendor_id: u16, product_id: u16) -> Option<&'static str> {
+    SUPPORTED_DEVICES
+        .iter()
+        .find(|(v, p, _)| *v == vendor_id && *p == product_id)
+        .map(|(_, _, name)| *name)
+}
+
+/// A supported player found on the USB bus
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundDevice {
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub name: &'static str,
+    pub bus: u8,
+    pub address: u8,
+}
+
+impl FoundDevice {
+    /// "041E:4111"
+    pub fn usb_id(&self) -> String {
+        format!("{:04X}:{:04X}", self.vendor_id, self.product_id)
+    }
+}
+
+/// Room for njb-pl's track ID arguments, below Windows' command-line limit (see create_playlist)
+const MAX_PLAYLIST_ARGS_LEN: usize = 30_000;
+
+pub const TOOLS_MISSING: &str =
+    "The libnjb command-line tools (njb-tracks, njb-pl…) weren't found, so the player can't be reached. See the USB Setup Guide.";
+
+/// What the last connection check found, so changes are logged once instead of on every poll
+static LAST_DEVICE: Lazy<Mutex<Option<Option<FoundDevice>>>> = Lazy::new(|| Mutex::new(None));
+
+/// Called with each chunk an njb tool prints (e.g. gettr's progress)
+type StdoutCallback = Box<dyn FnMut(&str) + Send>;
 
 pub struct DjManager;
 
 impl DjManager {
-    /// Checks whether physical Dell DJ hardware is connected via USB
-    pub fn is_hardware_connected() -> bool {
-        #[cfg(feature = "hardware-usb")]
-        {
-            use rusb::UsbContext;
-            let rusb_result = std::panic::catch_unwind(|| {
-                if let Ok(context) = rusb::Context::new() {
-                    if let Ok(devices) = context.devices() {
-                        let count = devices.iter().count();
-                        log_debug(format!("is_hardware_connected: rusb enumerated {} USB devices", count));
-                        for device in devices.iter() {
-                            if let Ok(desc) = device.device_descriptor() {
-                                let vid = desc.vendor_id();
-                                let pid = desc.product_id();
-                                if (vid == DELL_VENDOR_ID)
-                                    || (vid == CREATIVE_VENDOR_ID && (pid & 0xff00) == 0x4100)
-                                {
-                                    log_debug(format!(
-                                        "is_hardware_connected: matched device VID=0x{:04x}, PID=0x{:04x}",
-                                        vid, pid
-                                    ));
-                                    return true;
-                                }
-                            }
-                        }
-                    } else {
-                        log_debug("is_hardware_connected: rusb context.devices() failed");
-                    }
-                } else {
-                    log_debug("is_hardware_connected: rusb::Context::new() failed");
-                }
-                false
-            });
-            match rusb_result {
-                Ok(true) => return true,
-                Ok(false) => {},
-                Err(_) => log_debug("is_hardware_connected: rusb panicked"),
+    /// Look for a supported player with libusb. Err only if USB enumeration itself failed.
+    /// libusb lists every USB device whatever driver it uses, so this needs no special driver.
+    pub fn find_device() -> Result<Option<FoundDevice>, String> {
+        use rusb::UsbContext;
+        let context = rusb::Context::new().map_err(|e| format!("libusb unavailable: {}", e))?;
+        let devices = context.devices().map_err(|e| format!("USB enumeration failed: {}", e))?;
+        for device in devices.iter() {
+            let Ok(desc) = device.device_descriptor() else { continue };
+            if let Some(name) = supported_device_name(desc.vendor_id(), desc.product_id()) {
+                return Ok(Some(FoundDevice {
+                    vendor_id: desc.vendor_id(),
+                    product_id: desc.product_id(),
+                    name,
+                    bus: device.bus_number(),
+                    address: device.address(),
+                }));
             }
         }
-
-        // Secondary check via lsusb command on Linux
-        #[cfg(target_os = "linux")]
-        if let Ok(output) = hidden_command("lsusb").output() {
-            let stdout_lower = String::from_utf8_lossy(&output.stdout).to_lowercase();
-            if stdout_lower.contains("413c:")
-                || stdout_lower.contains("041e:41")
-                || stdout_lower.contains("dell")
-                || stdout_lower.contains("jukebox")
-                || stdout_lower.contains("nomad")
-            {
-                log_debug("is_hardware_connected: matched device via lsusb");
-                return true;
-            }
-        }
-
-        // Secondary check via Windows PnP when WinUSB is not yet bound or libusb cannot enumerate
-        #[cfg(target_os = "windows")]
-        {
-            let check_cmd = r#"
-                $devs = @(
-                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_413C*" -ErrorAction SilentlyContinue
-                    Get-PnpDevice -PresentOnly -InstanceId "USB\VID_041E&PID_41*" -ErrorAction SilentlyContinue
-                ) | Where-Object { $_ -ne $null }
-                if ($devs.Count -gt 0) {
-                    $names = ($devs | ForEach-Object { "$($_.FriendlyName) [$($_.InstanceId)] Service=$($_.Service) Status=$($_.Status)" }) -join "; "
-                    Write-Output "FOUND: $names"
-                } else {
-                    Write-Output "NONE"
-                }
-            "#;
-            if let Ok(output) = hidden_command("powershell")
-                .args(["-NoProfile", "-NonInteractive", "-Command", check_cmd])
-                .output()
-            {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                let trimmed = stdout.trim();
-                if trimmed.starts_with("FOUND:") {
-                    log_debug(format!("is_hardware_connected (Windows PnP): {}", trimmed));
-                    return true;
-                } else {
-                    log_debug("is_hardware_connected (Windows PnP): No matching Dell DJ PnP devices found");
-                }
-            } else {
-                log_debug("is_hardware_connected (Windows PnP): powershell invocation failed");
-            }
-        }
-
-        false
+        Ok(None)
     }
 
-    /// Resolves the absolute path to an njb tool (checks bundled app directory first, then system PATH)
+    /// Whether this user may open the player (on Linux this needs a udev rule or group membership).
+    /// Opening without claiming an interface sends nothing to the device.
+    pub fn can_open_device(found: &FoundDevice) -> Result<bool, String> {
+        use rusb::UsbContext;
+        let context = rusb::Context::new().map_err(|e| e.to_string())?;
+        for device in context.devices().map_err(|e| e.to_string())?.iter() {
+            if device.bus_number() == found.bus && device.address() == found.address {
+                return match device.open() {
+                    Ok(_) => Ok(true),
+                    Err(rusb::Error::Access) => Ok(false),
+                    Err(e) => Err(e.to_string()),
+                };
+            }
+        }
+        Err("the player is no longer connected".to_string())
+    }
+
+    /// The connected player, if any (logs when that changes)
+    pub fn connected_device() -> Option<FoundDevice> {
+        let found = match Self::find_device() {
+            Ok(found) => found,
+            Err(err) => {
+                // Without libusb, fall back to asking Windows directly
+                #[cfg(target_os = "windows")]
+                {
+                    Self::windows_pnp_device(&err)
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    log_debug(format!("device check: {}", err));
+                    None
+                }
+            }
+        };
+        let mut last = LAST_DEVICE.lock().unwrap();
+        if last.as_ref() != Some(&found) {
+            match &found {
+                Some(d) => log_debug(format!("{} connected (USB {})", d.name, d.usb_id())),
+                None => log_debug("no Dell DJ connected"),
+            }
+            *last = Some(found.clone());
+        }
+        found
+    }
+
+    /// Checks whether a supported player is connected via USB
+    pub fn is_hardware_connected() -> bool {
+        Self::connected_device().is_some()
+    }
+
+    #[cfg(target_os = "windows")]
+    fn windows_pnp_device(libusb_error: &str) -> Option<FoundDevice> {
+        let ids: Vec<String> = SUPPORTED_DEVICES
+            .iter()
+            .map(|(v, p, _)| format!("'USB\\VID_{:04X}&PID_{:04X}*'", v, p))
+            .collect();
+        let script = format!(
+            "foreach ($id in @({})) {{ $d = Get-PnpDevice -PresentOnly -InstanceId $id -ErrorAction SilentlyContinue | Select-Object -First 1; if ($d) {{ Write-Output $d.InstanceId; break }} }}",
+            ids.join(",")
+        );
+        let output = hidden_command("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .output()
+            .ok()?;
+        let instance = String::from_utf8_lossy(&output.stdout).trim().to_uppercase();
+        let found = SUPPORTED_DEVICES.iter().find(|(v, p, _)| {
+            instance.starts_with(&format!("USB\\VID_{:04X}&PID_{:04X}", v, p))
+        });
+        if found.is_none() {
+            log_debug(format!("device check ({}); Windows reports no Dell DJ either", libusb_error));
+        }
+        found.map(|(v, p, name)| FoundDevice { vendor_id: *v, product_id: *p, name, bus: 0, address: 0 })
+    }
+
+    /// Path to an njb helper: next to the app (the Windows build bundles them), then on PATH.
+    /// Searched in-process: this runs on every status poll.
     pub fn resolve_njb_tool(program: &str) -> Option<std::path::PathBuf> {
         let exe_name = if cfg!(target_os = "windows") && !program.ends_with(".exe") {
             format!("{}.exe", program)
@@ -196,46 +230,24 @@ impl DjManager {
             program.to_string()
         };
 
-        // 1. Check next to the running executable
-        if let Ok(current_exe) = std::env::current_exe() {
-            if let Some(parent) = current_exe.parent() {
-                let candidate = parent.join(&exe_name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-                // Check in binaries/ subfolder
-                let sub_candidate = parent.join("binaries").join(&exe_name);
-                if sub_candidate.is_file() {
-                    return Some(sub_candidate);
-                }
-            }
+        let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+        if let Some(app_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+            dirs.push(app_dir.join("binaries"));
+            dirs.push(app_dir.clone());
+        }
+        // Running from the repo with `npm run tauri dev`
+        if cfg!(debug_assertions) {
+            dirs.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries"));
+        }
+        if let Some(path) = std::env::var_os("PATH") {
+            dirs.extend(std::env::split_paths(&path));
+        }
+        // Apps started from the macOS Finder don't get the shell's PATH
+        if cfg!(target_os = "macos") {
+            dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"].map(std::path::PathBuf::from));
         }
 
-        // 2. Check in src-tauri/binaries/ during local dev
-        let dev_candidate = std::path::Path::new("src-tauri").join("binaries").join(&exe_name);
-        if dev_candidate.is_file() {
-            return Some(dev_candidate);
-        }
-
-        // 3. Fall back to system PATH
-        #[cfg(target_os = "windows")]
-        let which_check = hidden_command("where").arg(&exe_name).output();
-        #[cfg(not(target_os = "windows"))]
-        let which_check = hidden_command("which").arg(&exe_name).output();
-
-        if let Ok(output) = which_check {
-            if output.status.success() {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                if let Some(first_line) = stdout.lines().next() {
-                    let p = std::path::PathBuf::from(first_line.trim());
-                    if p.is_file() {
-                        return Some(p);
-                    }
-                }
-            }
-        }
-
-        None
+        dirs.into_iter().map(|d| d.join(&exe_name)).find(|p| p.is_file())
     }
 
     /// How long an njb helper may run before it is killed. Listing a large library takes a while;
@@ -254,7 +266,7 @@ impl DjManager {
     fn output_with_timeout(
         mut cmd: std::process::Command,
         timeout: Duration,
-        mut on_stdout: Option<Box<dyn FnMut(&str) + Send>>,
+        mut on_stdout: Option<StdoutCallback>,
         stdin_text: Option<String>,
     ) -> std::io::Result<Option<std::process::Output>> {
         use std::io::{Read, Write};
@@ -330,7 +342,7 @@ impl DjManager {
         program: &str,
         args: &[&str],
         timeout: Duration,
-        on_stdout: Option<Box<dyn FnMut(&str) + Send>>,
+        on_stdout: Option<StdoutCallback>,
         stdin_text: Option<String>,
     ) -> Option<std::process::Output> {
         let tool_path = Self::resolve_njb_tool(program)?;
@@ -470,9 +482,10 @@ impl DjManager {
             }
         });
 
-        // Allow 30s plus ~150 KB/s of transfer; a stalled copy wedges like any other njb call
+        // Allow 30s plus ~150 KB/s of transfer; a stalled copy wedges like any other njb call.
+        // Without a size, gettr first scans the whole library, so give it longer.
         let size = track.filesize_bytes;
-        let timeout = Duration::from_secs(30 + size / 150_000);
+        let timeout = if size > 0 { Duration::from_secs(30 + size / 150_000) } else { Duration::from_secs(300) };
         let id_str = track.id.to_string();
         let size_str = size.to_string();
         let mut args: Vec<&str> = Vec::new();
@@ -535,10 +548,10 @@ impl DjManager {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
             .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().map_or(false, |x| x != "part"))
+            .filter(|e| e.path().extension().is_some_and(|x| x != "part"))
             .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
             .collect();
-        files.sort_by(|a, b| b.0.cmp(&a.0));
+        files.sort_by_key(|f| std::cmp::Reverse(f.0));
         for (_, path) in files.into_iter().skip(AUDIO_CACHE_KEEP) {
             let _ = std::fs::remove_file(path);
         }
@@ -598,6 +611,19 @@ impl DjManager {
             || Self::resolve_njb_tool("njb-getowner").is_some()
     }
 
+    /// Whether an operation goes to the real player (true) or the demo simulator (false).
+    /// With a player plugged in, nothing ever falls back to the simulator: a missing tool is an
+    /// error, not a fake success.
+    fn use_hardware(force_simulation: bool) -> Result<bool, String> {
+        if force_simulation || !Self::is_hardware_connected() {
+            return Ok(false);
+        }
+        if !Self::has_system_libnjb() {
+            return Err(TOOLS_MISSING.to_string());
+        }
+        Ok(true)
+    }
+
     /// Forget per-connection state once the device is unplugged, so the next connection
     /// re-reads device info and njb commands are allowed again.
     fn reset_connection_state() {
@@ -645,7 +671,7 @@ impl DjManager {
                 }
             }
             let (prod, fw, bat, chg) = Self::parse_handshake_output(&hs_str);
-            model_name = prod.map(|p| format!("{} (Hardware Connected)", p));
+            model_name = prod;
             firmware = fw;
             battery = bat;
             charging = chg;
@@ -668,14 +694,10 @@ impl DjManager {
             }
         }
 
-        // Pick a capacity-specific name when the handshake only gave the generic one
-        if model_name.as_deref() == Some("Dell Digital Jukebox (Hardware Connected)") {
+        // Add the capacity when the handshake only gave the generic name
+        if model_name.as_deref() == Some("Dell Digital Jukebox") {
             if let Some(total) = total_mb {
-                model_name = Some(if total <= 16_500 {
-                    "Dell Digital Jukebox 15GB (Hardware Connected)".to_string()
-                } else {
-                    "Dell Digital Jukebox 20GB (Hardware Connected)".to_string()
-                });
+                model_name = Some(format!("Dell Digital Jukebox {}GB", if total <= 16_500 { 15 } else { 20 }));
             }
         }
 
@@ -715,31 +737,37 @@ impl DjManager {
 
     /// Get current device status (either physical hardware or simulated)
     pub fn get_status(force_simulation: bool) -> DeviceStatus {
-        let hardware_connected = Self::is_hardware_connected();
+        let device = Self::connected_device();
 
-        if hardware_connected && !force_simulation {
-            // Physical hardware path
+        if let (Some(device), false) = (&device, force_simulation) {
+            // Physical hardware path. Fields stay empty/zero until the device has actually reported
+            // them, so the page shows "unknown" instead of made-up values.
             let mut status = DeviceStatus {
                 connected: true,
-                model_name: "Dell Digital Jukebox 15GB (Hardware Connected)".to_string(),
-                owner_name: "Dell DJ User".to_string(),
-                firmware_version: "v1.10.x".to_string(),
-                battery_percent: 100,
+                model_name: device.name.to_string(),
+                owner_name: String::new(),
+                firmware_version: String::new(),
+                battery_percent: 0,
                 is_charging: false,
-                total_space_mb: 14_305,
-                free_space_mb: 11_000,
+                total_space_mb: 0,
+                free_space_mb: 0,
                 tracks_count: 0,
                 playlists_count: 0,
                 is_simulated: false,
-                connection_mode: "Hardware (USB PDE Protocol)".to_string(),
+                connection_mode: "Connected over USB".to_string(),
                 device_info_loading: false,
                 external_power: None,
+                usb_id: Some(device.usb_id()),
+                tools_missing: false,
             };
 
             // Device info (handshake/owner/usage) is read once per connection, on a background thread:
             // each njb call is a USB session, and a status poll must return right away so the UI
             // can show loading placeholders as soon as the device is plugged in.
-            if Self::has_system_libnjb() {
+            status.tools_missing = !Self::has_system_libnjb();
+            if status.tools_missing {
+                status.connection_mode = "Connected (libnjb tools missing)".to_string();
+            } else {
                 let (should_query, gave_up) = {
                     let cache = HARDWARE_CACHE.lock().unwrap();
                     let gave_up = cache.info_attempts >= MAX_INFO_ATTEMPTS;
@@ -747,7 +775,7 @@ impl DjManager {
                         && !gave_up
                         && cache
                             .last_info_attempt
-                            .map_or(true, |t| t.elapsed() >= DEVICE_INFO_RETRY);
+                            .is_none_or(|t| t.elapsed() >= DEVICE_INFO_RETRY);
                     (should_query, gave_up)
                 };
                 if should_query {
@@ -772,7 +800,7 @@ impl DjManager {
 
             status
         } else {
-            if !hardware_connected {
+            if device.is_none() {
                 Self::reset_connection_state();
             }
             // Simulator path
@@ -783,10 +811,10 @@ impl DjManager {
 
     /// List all tracks on the device
     pub fn list_tracks(force_simulation: bool) -> Vec<Track> {
-        let hardware_connected = Self::is_hardware_connected();
+        let hardware = Self::use_hardware(force_simulation);
 
-        if hardware_connected && !force_simulation {
-            if Self::has_system_libnjb() {
+        if hardware != Ok(false) {
+            if hardware.is_ok() {
                 // Pass -E to request extended tags from libnjb
                 if let Some(output) = Self::run_njb("njb-tracks", &["-E"]) {
                     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -828,7 +856,10 @@ impl DjManager {
         sim.tracks.clone()
     }
 
-    /// Upload an audio track from the local computer to the Dell DJ
+    /// Upload an audio track from the local computer to the Dell DJ.
+    ///
+    /// Not wired to the interface yet. Before it is, it needs each song's real length: ID3 tags
+    /// rarely carry it (`tag.duration()` reads TLEN only), and sendtr stores whatever it's given.
     pub fn upload_track(file_path: &str, force_simulation: bool) -> Result<Track, String> {
         let path = Path::new(file_path);
         if !path.exists() {
@@ -859,10 +890,10 @@ impl DjManager {
         let mut artist = "Unknown Artist".to_string();
         let mut album = "Unknown Album".to_string();
         let mut genre = "Unknown Genre".to_string();
-        let mut year = 2004;
-        let mut track_nr = 1;
-        let mut length_sec = 210;
-        let bitrate_kbps = 192;
+        let mut year = 0;
+        let mut track_nr = 0;
+        let mut length_sec = 0;
+        let bitrate_kbps = 0;
 
         if let Ok(tag) = Tag::read_from_path(path) {
             if let Some(t) = tag.title() {
@@ -891,9 +922,7 @@ impl DjManager {
         let metadata = std::fs::metadata(path).map_err(|e| e.to_string())?;
         let filesize_bytes = metadata.len();
 
-        let hardware_connected = Self::is_hardware_connected();
-
-        if hardware_connected && !force_simulation && Self::has_system_libnjb() {
+        if Self::use_hardware(force_simulation)? {
             let track_nr_str = track_nr.to_string();
             let length_str = length_sec.to_string();
             // Allow 30s plus ~150 KB/s of transfer
@@ -957,9 +986,7 @@ impl DjManager {
 
     /// Delete a track by ID
     pub fn delete_track(track_id: u32, force_simulation: bool) -> Result<(), String> {
-        let hardware_connected = Self::is_hardware_connected();
-
-        if hardware_connected && !force_simulation && Self::has_system_libnjb() {
+        if Self::use_hardware(force_simulation)? {
             let id_str = track_id.to_string();
             Self::run_njb_write("njb-deltr", &[&id_str], Duration::from_secs(30), None)
                 .map_err(|e| format!("Couldn't delete the track: {}", e))?;
@@ -974,11 +1001,25 @@ impl DjManager {
         sim.delete_track(track_id)
     }
 
+    /// njb-setowner reads the name with fgets into 80 bytes, and gives up on a blank one
+    pub fn validate_owner_name(name: &str) -> Result<&str, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Enter an owner name.".to_string());
+        }
+        if name.chars().any(char::is_control) {
+            return Err("The owner name can't contain line breaks or tabs.".to_string());
+        }
+        if name.len() > 79 {
+            return Err("That owner name is too long for the player (79 bytes at most).".to_string());
+        }
+        Ok(name)
+    }
+
     /// Set owner string on device
     pub fn set_owner_name(new_name: &str, force_simulation: bool) -> Result<(), String> {
-        let hardware_connected = Self::is_hardware_connected();
-
-        if hardware_connected && !force_simulation && Self::has_system_libnjb() {
+        let new_name = Self::validate_owner_name(new_name)?;
+        if Self::use_hardware(force_simulation)? {
             // setowner prompts for the new name on stdin
             Self::run_njb_write("njb-setowner", &[], Duration::from_secs(15), Some(format!("{}\n", new_name)))
                 .map_err(|e| format!("Couldn't change the owner name: {}", e))?;
@@ -995,10 +1036,10 @@ impl DjManager {
 
     /// List playlists
     pub fn list_playlists(force_simulation: bool) -> Vec<Playlist> {
-        let hardware_connected = Self::is_hardware_connected();
+        let hardware = Self::use_hardware(force_simulation);
 
-        if hardware_connected && !force_simulation {
-            if Self::has_system_libnjb() {
+        if hardware != Ok(false) {
+            if hardware.is_ok() {
                 if let Some(output) = Self::run_njb("njb-playlists", &[]) {
                     let stdout = String::from_utf8_lossy(&output.stdout);
                     let parsed = Self::parse_njb_playlists_output(&stdout);
@@ -1019,9 +1060,23 @@ impl DjManager {
 
     /// Create new playlist
     pub fn create_playlist(name: &str, track_ids: &[u32], force_simulation: bool) -> Result<Playlist, String> {
-        let hardware_connected = Self::is_hardware_connected();
-
-        if hardware_connected && !force_simulation && Self::has_system_libnjb() {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Enter a playlist name.".to_string());
+        }
+        if name.chars().any(char::is_control) {
+            return Err("The playlist name can't contain line breaks or tabs.".to_string());
+        }
+        // njb-pl takes the track IDs as arguments, and Windows caps a command line at 32,767 characters
+        let args_len: usize = track_ids.iter().map(|id| id.to_string().len() + 1).sum::<usize>() + name.len();
+        if args_len > MAX_PLAYLIST_ARGS_LEN {
+            return Err("That's too many songs for one playlist made here; pick fewer.".to_string());
+        }
+        if Self::use_hardware(force_simulation)? {
+            // Playlists are deleted by name, so two with one name couldn't be told apart
+            if Self::list_playlists(false).iter().any(|p| p.name == name) {
+                return Err(format!("There's already a playlist called \"{}\" on the player.", name));
+            }
             let id_strs: Vec<String> = track_ids.iter().map(|t| t.to_string()).collect();
             let mut args: Vec<&str> = vec!["-c", name];
             args.extend(id_strs.iter().map(String::as_str));
@@ -1055,9 +1110,7 @@ impl DjManager {
 
     /// Delete playlist
     pub fn delete_playlist(id: u32, force_simulation: bool) -> Result<(), String> {
-        let hardware_connected = Self::is_hardware_connected();
-
-        if hardware_connected && !force_simulation && Self::has_system_libnjb() {
+        if Self::use_hardware(force_simulation)? {
             let playlists = Self::list_playlists(false);
             if let Some(pl) = playlists.iter().find(|p| p.id == id) {
                 Self::run_njb_write("njb-pl", &["-d", &pl.name], Duration::from_secs(30), None)
@@ -1067,6 +1120,7 @@ impl DjManager {
                 cache.playlists.retain(|p| p.id != id);
                 return Ok(());
             }
+            return Err("That playlist is no longer on the player. Refresh to see its playlists.".to_string());
         }
 
         let mut sim = SIMULATOR.lock().unwrap();
@@ -1142,11 +1196,10 @@ impl DjManager {
                     sim.lcd_state.volume_level += 1;
                 }
             }
-            "volume_down" => {
-                if sim.lcd_state.volume_level > 0 {
+            "volume_down"
+                if sim.lcd_state.volume_level > 0 => {
                     sim.lcd_state.volume_level -= 1;
                 }
-            }
             _ => {}
         }
         sim.lcd_state.clone()
@@ -1202,18 +1255,18 @@ impl DjManager {
 
         for line in stdout.lines() {
             let trimmed = line.trim();
-            if trimmed.starts_with("Product name:") {
-                let p = trimmed["Product name:".len()..].trim();
+            if let Some(p) = trimmed.strip_prefix("Product name:") {
+                let p = p.trim();
                 if !p.is_empty() {
                     product = Some(p.to_string());
                 }
-            } else if trimmed.starts_with("Firmware:") {
-                let fw = trimmed["Firmware:".len()..].trim();
+            } else if let Some(fw) = trimmed.strip_prefix("Firmware:") {
+                let fw = fw.trim();
                 if !fw.is_empty() {
                     firmware = Some(format!("v{}", fw));
                 }
-            } else if trimmed.starts_with("Battery level:") {
-                let bat = trimmed["Battery level:".len()..].trim().trim_end_matches('%');
+            } else if let Some(bat) = trimmed.strip_prefix("Battery level:") {
+                let bat = bat.trim().trim_end_matches('%');
                 if let Ok(pct) = bat.parse::<u8>() {
                     battery = Some(pct);
                 }
@@ -1251,22 +1304,24 @@ impl DjManager {
                 if self.id == 0 {
                     return None;
                 }
+                // Anything the device didn't report stays unknown (0 / "Unknown …"), never a made-up
+                // value: copying a track relies on its real size, and a guessed one breaks the copy.
                 let title = self.title.unwrap_or_else(|| format!("Track {}", self.id));
                 let artist = self.artist.unwrap_or_else(|| "Unknown Artist".to_string());
                 let album = self.album.unwrap_or_else(|| "Unknown Album".to_string());
                 let genre = self.genre.unwrap_or_else(|| "Unknown Genre".to_string());
-                let year = self.year.unwrap_or(2004);
-                let track_nr = self.track_nr.unwrap_or(1);
-                let length_sec = self.length_sec.unwrap_or(180);
-                let filesize_bytes = self.filesize_bytes.unwrap_or(4_000_000);
+                let year = self.year.unwrap_or(0);
+                let track_nr = self.track_nr.unwrap_or(0);
+                let length_sec = self.length_sec.unwrap_or(0);
+                let filesize_bytes = self.filesize_bytes.unwrap_or(0);
                 let codec = self.codec.unwrap_or_else(|| "MP3".to_string());
-                let filename = self.filename.unwrap_or_else(|| format!("{}.mp3", title));
+                let filename = self.filename.unwrap_or_default();
 
                 let bitrate_kbps = if length_sec > 0 && filesize_bytes > 0 {
                     let calc = (filesize_bytes * 8) / (length_sec as u64 * 1000);
-                    (calc as u32).clamp(64, 320)
+                    (calc as u32).clamp(32, 1411)
                 } else {
-                    192
+                    0
                 };
 
                 Some(Track {
@@ -1391,7 +1446,7 @@ impl DjManager {
 
         for line in stdout.lines() {
             let trimmed = line.trim();
-            if trimmed.starts_with("Playlist:") {
+            if let Some(name) = trimmed.strip_prefix("Playlist:") {
                 if current_id > 0 || !current_name.is_empty() {
                     playlists.push(Playlist {
                         id: if current_id > 0 { current_id } else { (playlists.len() + 1) as u32 },
@@ -1400,19 +1455,18 @@ impl DjManager {
                     });
                     current_track_ids.clear();
                 }
-                current_name = trimmed["Playlist:".len()..].trim().to_string();
+                current_name = name.trim().to_string();
                 current_id = 0;
-            } else if trimmed.starts_with("ID:") {
-                let id_str = trimmed["ID:".len()..].trim();
-                current_id = id_str.parse::<u32>().unwrap_or(0);
+            } else if let Some(id_str) = trimmed.strip_prefix("ID:") {
+                current_id = id_str.trim().parse::<u32>().unwrap_or(0);
             } else if trimmed.contains("- track ID") {
                 if let Some(id_part) = trimmed.split("- track ID").nth(1) {
                     if let Ok(tid) = id_part.trim().parse::<u32>() {
                         current_track_ids.push(tid);
                     }
                 }
-            } else if trimmed.starts_with("---") {
-                if current_id > 0 || !current_name.is_empty() {
+            } else if trimmed.starts_with("---")
+                && (current_id > 0 || !current_name.is_empty()) {
                     playlists.push(Playlist {
                         id: if current_id > 0 { current_id } else { (playlists.len() + 1) as u32 },
                         name: current_name.clone(),
@@ -1422,7 +1476,6 @@ impl DjManager {
                     current_name.clear();
                     current_track_ids.clear();
                 }
-            }
         }
 
         if current_id > 0 || !current_name.is_empty() {
@@ -1435,33 +1488,16 @@ impl DjManager {
 
         playlists
     }
-
-    #[allow(dead_code)]
-    pub fn parse_njb_track_line(line: &str) -> Option<Track> {
-        // Fallback line parser if njb-tracks is formatted as:
-        // id: 1 title: "Foo" artist: "Bar" album: "Baz" ...
-        if !line.contains("Title:") && !line.contains("title") {
-            return None;
-        }
-        Some(Track {
-            id: 1,
-            title: line.to_string(),
-            artist: "Device Track".to_string(),
-            album: "Unknown".to_string(),
-            genre: "Unknown".to_string(),
-            year: 2004,
-            track_nr: 1,
-            length_sec: 180,
-            bitrate_kbps: 192,
-            filesize_bytes: 4_000_000,
-            filename: "track.mp3".to_string(),
-            codec: "MP3".to_string(),
-        })
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    /// Tests that read or change the shared simulator take this, so they can run in parallel with the rest
+    static SIM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    fn sim_lock() -> std::sync::MutexGuard<'static, ()> {
+        SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn test_parse_sendtr_track_id() {
         use super::DjManager;
@@ -1512,14 +1548,16 @@ mod tests {
 
     #[test]
     fn test_get_status_simulation() {
+        let _sim = sim_lock();
         let status = DjManager::get_status(true);
         assert!(status.is_simulated);
-        assert_eq!(status.connected, true);
+        assert!(status.connected);
         assert_eq!(status.model_name, "Dell Digital Jukebox 20GB (1st Gen)");
     }
 
     #[test]
     fn test_list_tracks_simulation() {
+        let _sim = sim_lock();
         let tracks = DjManager::list_tracks(true);
         assert!(!tracks.is_empty());
         assert!(tracks.iter().any(|t| t.title == "The Middle"));
@@ -1527,6 +1565,7 @@ mod tests {
 
     #[test]
     fn test_playlist_crud_simulation() {
+        let _sim = sim_lock();
         let initial_playlists = DjManager::list_playlists(true);
         let initial_count = initial_playlists.len();
 
@@ -1547,6 +1586,7 @@ mod tests {
 
     #[test]
     fn test_lcd_state_play_pause() {
+        let _sim = sim_lock();
         let initial = DjManager::get_lcd_state();
         let was_playing = initial.is_playing;
 
@@ -1561,6 +1601,7 @@ mod tests {
 
     #[test]
     fn test_lcd_state_select_track() {
+        let _sim = sim_lock();
         // Select track 1: "The Middle" by "Jimmy Eat World"
         let state = DjManager::update_lcd_state("select_track", Some("1".to_string()));
         assert_eq!(state.screen_mode, "now_playing");
@@ -1574,6 +1615,7 @@ mod tests {
 
     #[test]
     fn test_lcd_state_select_track_invalid() {
+        let _sim = sim_lock();
         let before = DjManager::get_lcd_state();
         let state = DjManager::update_lcd_state("select_track", Some("99999".to_string()));
         assert_eq!(state.title, before.title);
@@ -1581,6 +1623,7 @@ mod tests {
 
     #[test]
     fn test_lcd_state_scroll() {
+        let _sim = sim_lock();
         // Reset to 0
         while DjManager::get_lcd_state().scroll_index > 0 {
             DjManager::update_lcd_state("scroll_up", None);
@@ -1602,6 +1645,7 @@ mod tests {
 
     #[test]
     fn test_lcd_screen_modes() {
+        let _sim = sim_lock();
         let m = DjManager::update_lcd_state("menu_mode", None);
         assert_eq!(m.screen_mode, "menu");
 
@@ -1614,6 +1658,7 @@ mod tests {
 
     #[test]
     fn test_lcd_volume_control() {
+        let _sim = sim_lock();
         let state = DjManager::get_lcd_state();
         let initial_vol = state.volume_level;
 
@@ -1628,6 +1673,7 @@ mod tests {
 
     #[test]
     fn test_lcd_unknown_action() {
+        let _sim = sim_lock();
         let before = DjManager::get_lcd_state();
         let after = DjManager::update_lcd_state("non_existent_action", None);
         assert_eq!(before.screen_mode, after.screen_mode);
@@ -1635,12 +1681,25 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_njb_track_line() {
-        assert!(DjManager::parse_njb_track_line("Some random line with no matching field").is_none());
-        let parsed = DjManager::parse_njb_track_line("Track 1 | Title: My Song | Artist: Me");
-        assert!(parsed.is_some());
-        let track = parsed.unwrap();
-        assert_eq!(track.artist, "Device Track");
+    fn test_supported_devices_match_libnjb_ids_exactly() {
+        assert_eq!(supported_device_name(0x041e, 0x4111), Some("Dell Digital Jukebox"));
+        assert_eq!(supported_device_name(0x041e, 0x4127), Some("Dell Pocket DJ"));
+        // Other Creative players (Zen Xtra 0x4110) and any Dell-branded USB device aren't ours
+        assert_eq!(supported_device_name(0x041e, 0x4110), None);
+        assert_eq!(supported_device_name(0x413c, 0x4500), None);
+        let found = FoundDevice { vendor_id: 0x041e, product_id: 0x4111, name: "Dell Digital Jukebox", bus: 1, address: 4 };
+        assert_eq!(found.usb_id(), "041E:4111");
+    }
+
+    #[test]
+    fn test_validate_owner_name() {
+        assert_eq!(DjManager::validate_owner_name("  Pat's DJ "), Ok("Pat's DJ"));
+        assert!(DjManager::validate_owner_name("   ").is_err());
+        assert!(DjManager::validate_owner_name("a\nb").is_err());
+        assert!(DjManager::validate_owner_name(&"x".repeat(79)).is_ok());
+        assert!(DjManager::validate_owner_name(&"x".repeat(80)).is_err());
+        // The limit is in bytes: 40 two-byte letters are 80 bytes
+        assert!(DjManager::validate_owner_name(&"é".repeat(40)).is_err());
     }
 
     #[test]
@@ -1652,6 +1711,7 @@ mod tests {
 
     #[test]
     fn test_upload_track_simulation_path() {
+        let _sim = sim_lock();
         let temp_dir = std::env::temp_dir();
         let test_file = temp_dir.join("test_upload_track.mp3");
         let mut file = std::fs::File::create(&test_file).expect("failed to create temp file");
@@ -1668,6 +1728,7 @@ mod tests {
 
     #[test]
     fn test_set_owner_name_simulation() {
+        let _sim = sim_lock();
         let res = DjManager::set_owner_name("My DJ New", true);
         assert!(res.is_ok());
         let status = DjManager::get_status(true);
@@ -1697,10 +1758,10 @@ mod tests {
 
     #[test]
     fn test_extract_owner_from_getowner_output() {
-        let stdout = "Owner string: Chris Yuska\n";
+        let stdout = "Owner string: Pat Example\n";
         assert_eq!(
             DjManager::extract_owner_from_getowner_output(stdout),
-            Some("Chris Yuska".to_string())
+            Some("Pat Example".to_string())
         );
 
         let failure = "could not locate any jukeboxes\n";
@@ -1765,6 +1826,18 @@ In total: 2 tracks.
         assert_eq!(tracks[1].id, 102);
         assert_eq!(tracks[1].title, "What's My Age Again?");
         assert_eq!(tracks[1].artist, "blink-182");
+    }
+
+    #[test]
+    fn test_parse_njb_tracks_output_leaves_missing_fields_unknown() {
+        let stdout = "ID: 7\nTITLE: Re: Your Brains\nCODEC: WMA\n----------------------------------\nIn total: 1 tracks.\n";
+        let tracks = DjManager::parse_njb_tracks_output(stdout);
+        assert_eq!(tracks.len(), 1);
+        let t = &tracks[0];
+        assert_eq!(t.title, "Re: Your Brains"); // a colon in the value is kept
+        assert_eq!(t.codec, "WMA");
+        assert_eq!((t.year, t.track_nr, t.length_sec, t.filesize_bytes, t.bitrate_kbps), (0, 0, 0, 0, 0));
+        assert_eq!(t.artist, "Unknown Artist");
     }
 
     #[test]

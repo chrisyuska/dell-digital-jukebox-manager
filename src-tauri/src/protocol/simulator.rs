@@ -1,6 +1,4 @@
 use crate::models::{DeviceStatus, LcdDisplayState, Playlist, Track};
-use std::fs;
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 pub struct SimulatedDj {
@@ -8,16 +6,10 @@ pub struct SimulatedDj {
     pub tracks: Vec<Track>,
     pub playlists: Vec<Playlist>,
     pub lcd_state: LcdDisplayState,
-    #[allow(dead_code)]
-    pub data_dir: PathBuf,
 }
 
 impl SimulatedDj {
     pub fn new() -> Self {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-        let data_dir = PathBuf::from(home).join(".config").join("dell-dj-manager");
-        let _ = fs::create_dir_all(&data_dir);
-
         let mut initial_tracks = Vec::new();
         
         let popular_songs = [
@@ -44,7 +36,6 @@ impl SimulatedDj {
             ("All My Life", "Foo Fighters", "One by One", 2002, 263),
             ("Times Like These", "Foo Fighters", "One by One", 2002, 265),
             ("Cute Without the 'E'", "Taking Back Sunday", "tell all your friends", 2002, 213),
-            // Track matching user's authentic Dell DJ reference photo
             ("The Blue Channel", "Taking Back Sunday", "tell all your friends", 2002, 162),
             ("Timberwolves at New Jersey", "Taking Back Sunday", "tell all your friends", 2002, 203),
             ("You're So Last Summer", "Taking Back Sunday", "tell all your friends", 2002, 179),
@@ -124,6 +115,8 @@ impl SimulatedDj {
             connection_mode: "Simulated Device (Waiting for USB Cable)".to_string(),
             device_info_loading: false,
             external_power: None,
+            usb_id: None,
+            tools_missing: false,
         };
 
         let lcd_state = LcdDisplayState {
@@ -152,7 +145,6 @@ impl SimulatedDj {
             tracks: initial_tracks,
             playlists,
             lcd_state,
-            data_dir,
         }
     }
 
@@ -190,6 +182,12 @@ impl SimulatedDj {
 
     pub fn next_track_id(&self) -> u32 {
         self.tracks.iter().map(|t| t.id).max().unwrap_or(0) + 1
+    }
+}
+
+impl Default for SimulatedDj {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

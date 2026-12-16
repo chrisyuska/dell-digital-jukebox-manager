@@ -1,4 +1,6 @@
 // Dell Digital Jukebox Manager - Frontend Application
+// Bundled so the app makes no requests to font servers
+import '@fontsource-variable/inter';
 import {
   formatDuration,
   formatLcdTime,
@@ -9,7 +11,8 @@ import {
   getPlaylistTracks,
   getBatteryBars,
   calculateMarqueeDuration,
-  validateVirtualTrack,
+  formatTrackLength,
+  formatBitrate,
   BacklightController,
   compareText,
   groupTracks,
@@ -24,7 +27,7 @@ import {
   type LcdDisplayState,
   type DriverStatus,
 } from './utils';
-import { BackendBridge } from './bridge';
+import { BackendBridge, NOT_IN_APP } from './bridge';
 
 const bridge = new BackendBridge();
 
@@ -72,6 +75,13 @@ function showToast(message: string, type: 'info' | 'success' | 'error' = 'info',
 }
 
 async function init() {
+  if (!bridge.available) {
+    // Opened with "npm run dev" in a browser: there's no backend to talk to
+    const conn = document.getElementById('conn-text');
+    if (conn) conn.textContent = 'Not running in the app';
+    showToast(NOT_IN_APP, 'error', 0);
+    return;
+  }
   setupEventListeners();
   // Status returns quickly (device info is read in the background), so we know right away
   // whether hardware is attached and can show loading placeholders for everything read over USB.
@@ -212,6 +222,15 @@ function setCountLoading(id: string, loading: boolean, count: number) {
 }
 
 let isRefreshingDriver = false;
+let driverOs = '';
+let dismissedDriverMessage: string | null = null;
+let driverInstalling = false;
+
+/** Windows can install the driver from here; elsewhere the button opens the setup steps */
+function installButtonLabel(): string {
+  return driverOs === 'windows' ? 'Install Driver' : 'Show Setup Steps';
+}
+
 async function refreshDriverStatus() {
   if (isRefreshingDriver) return;
   isRefreshingDriver = true;
@@ -222,22 +241,21 @@ async function refreshDriverStatus() {
     const msgEl = document.getElementById('driver-alert-msg');
     const btnInstall = document.getElementById('btn-install-driver-banner');
 
-    if (banner && driver.needs_action) {
+    driverOs = driver.os;
+    // Don't bring back a banner the user dismissed until its message changes
+    const show = driver.needs_action && driver.message !== dismissedDriverMessage;
+    if (banner && show) {
       banner.style.display = 'flex';
       if (titleEl) {
-        titleEl.textContent = driver.os === 'windows' ? 'Windows WinUSB Driver Required' : 'Linux Setup Required';
+        titleEl.textContent = driver.os === 'windows' ? 'USB Driver Needed' : 'Setup Needed';
       }
       if (msgEl) {
         msgEl.textContent = driver.message;
       }
-      if (btnInstall) {
-        if (driver.os === 'linux') {
-          btnInstall.textContent = 'View Terminal Setup';
-        } else {
-          btnInstall.textContent = 'Install Driver (1-Click)';
-        }
+      if (btnInstall && !driverInstalling) {
+        btnInstall.textContent = installButtonLabel();
       }
-    } else if (banner && !driver.needs_action) {
+    } else if (banner) {
       banner.style.display = 'none';
     }
   } catch (err) {
@@ -314,7 +332,8 @@ function refreshTracks(): Promise<void> {
       }
       const queue = queueTracks();
       const playingIdx = playingId === undefined ? -1 : queue.findIndex(t => t.id === playingId);
-      const bIdx = currentTracks.findIndex(t => t.title === 'The Blue Channel');
+      // The simulator's demo starts on the song its LCD shows
+      const bIdx = currentStatus?.is_simulated ? currentTracks.findIndex(t => t.title === 'The Blue Channel') : -1;
       if (playingIdx !== -1) {
         activeTrackIndex = playingIdx;
       } else if (!playQueue && bIdx !== -1 && activeTrackIndex === 0) {
@@ -396,7 +415,11 @@ function updateStatusUI(status: DeviceStatus) {
     ownerInput.value = status.owner_name;
   }
   if (firmwareEl) {
-    firmwareEl.textContent = status.firmware_version;
+    firmwareEl.textContent = status.firmware_version || '–';
+  }
+  const usbEl = document.getElementById('val-usb-id');
+  if (usbEl) {
+    usbEl.textContent = status.is_simulated ? 'Simulator (no player connected)' : status.usb_id || '–';
   }
   const powerEl = document.getElementById('val-power');
   if (powerEl) {
@@ -410,15 +433,18 @@ function updateStatusUI(status: DeviceStatus) {
   }
 
   const badgeEl = document.querySelector('.gen-badge');
-  if (badgeEl && !status.is_simulated) {
-    if (status.model_name.includes('15GB')) {
-      badgeEl.textContent = '15GB (1st Gen)';
-    } else if (status.model_name.includes('20GB')) {
-      badgeEl.textContent = '20GB (1st Gen)';
-    }
-  }
+  if (badgeEl) badgeEl.textContent = modelBadge(status);
 
   updateStorageBar();
+}
+
+/** The header badge: which player this is */
+function modelBadge(status: DeviceStatus): string {
+  if (status.is_simulated) return 'Simulator';
+  const size = status.model_name.match(/\b(\d+)GB\b/)?.[1];
+  if (status.usb_id === '041E:4127') return 'Pocket DJ';
+  if (status.usb_id === '041E:4126') return size ? `${size}GB (2nd Gen)` : '2nd Generation';
+  return size ? `${size}GB (1st Gen)` : '1st Generation';
 }
 
 function updateStorageBar() {
@@ -429,6 +455,15 @@ function updateStorageBar() {
   const barSystem = document.getElementById('bar-system');
   const fractionEl = document.getElementById('storage-fraction');
   const percentEl = document.getElementById('storage-percent');
+
+  if (!stats.known) {
+    // The player hasn't reported its capacity (still reading, or the tools are missing)
+    if (barAudio) barAudio.style.width = '0%';
+    if (barSystem) barSystem.style.width = '0%';
+    if (fractionEl) fractionEl.textContent = 'Storage unknown';
+    if (percentEl) percentEl.textContent = '';
+    return;
+  }
 
   if (barAudio) barAudio.style.width = `${stats.audioPercent}%`;
   if (barSystem) barSystem.style.width = `${stats.systemPercent}%`;
@@ -594,7 +629,7 @@ function renderTracksTable() {
 
   if (filtered.length === 0) {
     const message = currentTracks.length === 0
-      ? 'No audio tracks found. Drag & drop MP3s to add some!'
+      ? (currentStatus?.tools_missing ? "Can't read the player: see the USB Setup Guide." : 'No tracks on the player.')
       : 'No tracks match.';
     tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 24px;">${message}</td></tr>`;
     return;
@@ -607,11 +642,11 @@ function renderTracksTable() {
       <td class="col-artist" title="${escapeHtml(t.artist)}">${escapeHtml(t.artist)}</td>
       <td class="col-album" title="${escapeHtml(t.album)}">${escapeHtml(t.album)}</td>
       <td class="col-year">${t.year || '-'}</td>
-      <td class="col-len">${formatDuration(t.length_sec)}</td>
-      <td class="col-bitrate">${t.bitrate_kbps} kbps</td>
+      <td class="col-len">${formatTrackLength(t.length_sec)}</td>
+      <td class="col-bitrate">${formatBitrate(t.bitrate_kbps)}</td>
       <td class="col-actions">
-        <button class="btn-table-action" title="Play on Simulated Dell DJ" onclick="playTrackOnDj(${t.id})">▶</button>
-        <button class="btn-table-action delete" title="Delete from Dell DJ" onclick="deleteTrackPrompt(${t.id})">🗑</button>
+        <button type="button" class="btn-table-action" title="Play" aria-label="Play ${escapeHtml(t.title)}" data-action="play" data-id="${t.id}">▶</button>
+        <button type="button" class="btn-table-action delete" title="Delete from the player" aria-label="Delete ${escapeHtml(t.title)}" data-action="delete" data-id="${t.id}">🗑</button>
       </td>
     </tr>
   `).join('');
@@ -633,7 +668,7 @@ function renderPlaylistsGrid(playlists: Playlist[]) {
   }
 
   if (playlists.length === 0) {
-    grid.innerHTML = `<div style="color: var(--text-muted); padding: 16px;">No playlists found on device.</div>`;
+    grid.innerHTML = `<div style="color: var(--text-muted); padding: 16px;">No playlists on the player.</div>`;
     return;
   }
 
@@ -642,8 +677,8 @@ function renderPlaylistsGrid(playlists: Playlist[]) {
       <h5>${escapeHtml(pl.name)}</h5>
       <span>${pl.track_ids.length} Tracks</span>
       <div style="margin-top: 8px; display: flex; justify-content: space-between;">
-        <button class="btn btn-secondary btn-xs" onclick="viewPlaylistTracks(${pl.id})">View Tracks</button>
-        <button class="btn btn-secondary btn-xs" style="color: var(--accent-danger);" onclick="deletePlaylistPrompt(${pl.id})">Delete</button>
+        <button type="button" class="btn btn-secondary btn-xs" data-action="view" data-id="${pl.id}">View Tracks</button>
+        <button type="button" class="btn btn-secondary btn-xs" style="color: var(--accent-danger);" data-action="delete" data-id="${pl.id}">Delete</button>
       </div>
     </div>
   `).join('');
@@ -921,7 +956,7 @@ function startPlaybackTicker() {
         renderLcdClock(currentLcdState);
       } else {
         // Auto-advance to next track (doesn't wake the backlight, like the real player)
-        (window as any).nextTrack({ auto: true });
+        nextTrack({ auto: true });
       }
     }
   }, 1000);
@@ -1070,7 +1105,7 @@ async function loadWantedAudio() {
 }
 
 deviceAudio.addEventListener('ended', () => {
-  (window as any).nextTrack({ auto: true });
+  nextTrack({ auto: true });
 });
 
 // Backlight: only the hardware buttons and the roller wake it (their own handlers do that).
@@ -1103,11 +1138,11 @@ async function playFromQueue(queue: Track[], index: number) {
 }
 
 // ▶ in the table: queue the rows as shown (the selected album/artist/playlist, after search)
-(window as any).playTrackOnDj = async (trackId: number) => {
+async function playTrackOnDj(trackId: number) {
   const queue = [...lastRenderedTracks];
   const index = queue.findIndex(t => t.id === trackId);
   if (index !== -1) await playFromQueue(queue, index);
-};
+}
 
 // ---------- Copy songs from the player to a folder on the computer ----------
 let backupStatus: BackupStatus | null = null;
@@ -1343,7 +1378,7 @@ function confirmDialog(opts: {
   });
 }
 
-(window as any).deleteTrackPrompt = async (trackId: number) => {
+async function deleteTrackPrompt(trackId: number) {
   const track = currentTracks.find(t => t.id === trackId);
   const name = track ? `"${track.title}"${track.artist ? ` by ${track.artist}` : ''}` : 'this track';
   const onDevice = isHardwareActive();
@@ -1381,9 +1416,9 @@ function confirmDialog(opts: {
       showToast(`${err}`, 'error', 8000);
     }
   }
-};
+}
 
-(window as any).deletePlaylistPrompt = async (playlistId: number) => {
+async function deletePlaylistPrompt(playlistId: number) {
   const playlist = currentPlaylists.find(p => p.id === playlistId);
   const name = playlist ? `"${playlist.name}"` : 'This playlist';
   const onDevice = isHardwareActive();
@@ -1399,15 +1434,28 @@ function confirmDialog(opts: {
       await bridge.deletePlaylist(playlistId);
       await refreshPlaylists();
     } catch (err) {
-      showToast(`Failed to delete playlist: ${err}`, 'error');
+      showToast(`Couldn't delete the playlist: ${err}`, 'error', 8000);
     }
   }
-};
+}
+
+/** "View Tracks" on a playlist card: show its songs in the Tracks tab */
+function viewPlaylistTracks(playlistId: number) {
+  browseKey = 'playlist';
+  browseSelection = String(playlistId);
+  const search = document.getElementById('track-search-input') as HTMLInputElement | null;
+  if (search) search.value = '';
+  showTab('tab-tracks');
+  renderLibraryBrowser();
+  renderTracksTable();
+  document.querySelector('#browse-list .browse-item.selected')?.scrollIntoView({ block: 'nearest' });
+  document.querySelector('#tab-tracks .table-wrapper')?.scrollTo({ top: 0 });
+}
 
 // When the user skips through tracks, wait for them to settle before copying one off the device
 const SKIP_SETTLE_MS = 600;
 
-(window as any).nextTrack = async (opts?: { auto?: boolean }) => {
+async function nextTrack(opts?: { auto?: boolean }) {
   const queue = queueTracks();
   if (queue.length === 0) return;
   activeTrackIndex = (activeTrackIndex + 1) % queue.length;
@@ -1417,9 +1465,9 @@ const SKIP_SETTLE_MS = 600;
     renderLcd(currentLcdState);
     syncDeviceAudio(opts?.auto ? 0 : SKIP_SETTLE_MS);
   }
-};
+}
 
-(window as any).prevTrack = async () => {
+async function prevTrack() {
   const queue = queueTracks();
   if (queue.length === 0) return;
   activeTrackIndex = (activeTrackIndex - 1 + queue.length) % queue.length;
@@ -1429,33 +1477,43 @@ const SKIP_SETTLE_MS = 600;
     renderLcd(currentLcdState);
     syncDeviceAudio(SKIP_SETTLE_MS);
   }
-};
+}
+
+function showTab(tabId: string) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.getAttribute('data-tab') === tabId));
+  document.querySelectorAll('.tab-content').forEach(c => c.classList.toggle('active', c.id === tabId));
+}
 
 // Event Listeners
 function setupEventListeners() {
   // Tabs Navigation
+  // Switching tabs doesn't re-read the player (that takes a while); Refresh does
   document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-      document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-
-      btn.classList.add('active');
       const tabId = btn.getAttribute('data-tab');
-      if (tabId) {
-        document.getElementById(tabId)?.classList.add('active');
-        if (tabId === 'tab-tracks') {
-          refreshTracks();
-        } else if (tabId === 'tab-playlists') {
-          refreshPlaylists();
-        }
-      }
+      if (tabId) showTab(tabId);
     });
+  });
+
+  // Row buttons (one listener each instead of inline handlers, which the page's security policy blocks)
+  document.getElementById('tracks-table-body')?.addEventListener('click', e => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
+    const id = Number(btn?.dataset.id);
+    if (!btn || !Number.isFinite(id)) return;
+    if (btn.dataset.action === 'play') playTrackOnDj(id);
+    else if (btn.dataset.action === 'delete') deleteTrackPrompt(id);
+  });
+  document.getElementById('playlists-grid')?.addEventListener('click', e => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
+    const id = Number(btn?.dataset.id);
+    if (!btn || !Number.isFinite(id)) return;
+    if (btn.dataset.action === 'view') viewPlaylistTracks(id);
+    else if (btn.dataset.action === 'delete') deletePlaylistPrompt(id);
   });
 
   // Track Search & Refresh
   document.getElementById('btn-refresh-tracks')?.addEventListener('click', async () => {
-    showToast('Refreshing tracks from Dell DJ...', 'info', 2000);
-    await refreshTracks();
+    await Promise.all([refreshTracks(), refreshPlaylists()]);
   });
 
   const searchInput = document.getElementById('track-search-input');
@@ -1473,11 +1531,11 @@ function setupEventListeners() {
   });
 
   document.getElementById('hw-btn-next')?.addEventListener('click', () => {
-    (window as any).nextTrack();
+    nextTrack();
   });
 
   document.getElementById('hw-btn-prev')?.addEventListener('click', () => {
-    (window as any).prevTrack();
+    prevTrack();
   });
 
   // Home: top of the menu. Back: up one level, or from Now Playing to the list you came from.
@@ -1503,30 +1561,33 @@ function setupEventListeners() {
   document.getElementById('btn-dismiss-alert')?.addEventListener('click', () => {
     const banner = document.getElementById('driver-alert-banner');
     if (banner) banner.style.display = 'none';
+    dismissedDriverMessage = document.getElementById('driver-alert-msg')?.textContent ?? null;
   });
 
   // 1-Click Install Driver in Banner and Modal
   const handleDriverInstall = async (btn: HTMLButtonElement | null) => {
-    if (btn && btn.textContent?.includes('Terminal')) {
-      const modal = document.getElementById('setup-modal');
-      if (modal) modal.style.display = 'flex';
+    if (driverOs !== 'windows') {
+      openSetupGuide();
       return;
     }
 
+    const label = btn?.textContent ?? '';
     try {
+      driverInstalling = true;
       if (btn) {
         btn.disabled = true;
-        btn.textContent = 'Installing...';
+        btn.textContent = 'Installing…';
       }
       const msg = await bridge.installDriver();
-      showToast(msg, 'success');
+      showToast(msg, 'success', 10000);
       await refreshDriverStatus();
     } catch (err) {
-      showToast(`Driver installation error: ${err}`, 'error', 8000);
+      showToast(`${err}`, 'error', 10000);
     } finally {
+      driverInstalling = false;
       if (btn) {
         btn.disabled = false;
-        btn.textContent = 'Install Driver (1-Click)';
+        btn.textContent = label;
       }
     }
   };
@@ -1540,22 +1601,39 @@ function setupEventListeners() {
   });
 
   // Owner Name Editor
-  document.getElementById('btn-save-owner')?.addEventListener('click', async () => {
-    const input = document.getElementById('input-owner-name') as HTMLInputElement;
-    if (input && input.value.trim()) {
-      await bridge.setOwnerName(input.value.trim());
-      showToast(`Owner string updated on Dell DJ to: "${input.value.trim()}"`, 'success');
-      await refreshDeviceStatus();
+  const saveOwner = async () => {
+    const input = document.getElementById('input-owner-name') as HTMLInputElement | null;
+    const btn = document.getElementById('btn-save-owner') as HTMLButtonElement | null;
+    const name = input?.value.trim() ?? '';
+    if (!name) {
+      showToast('Enter an owner name first.', 'info');
+      return;
     }
+    if (btn) btn.disabled = true;
+    try {
+      await bridge.setOwnerName(name);
+      showToast(`Owner name set to "${name}".`, 'success', 3000);
+      input?.blur();
+      await refreshDeviceStatus();
+    } catch (err) {
+      showToast(`${err}`, 'error', 8000);
+    } finally {
+      if (btn) btn.disabled = deviceInfoLoading;
+    }
+  };
+  document.getElementById('btn-save-owner')?.addEventListener('click', saveOwner);
+  document.getElementById('input-owner-name')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') saveOwner();
   });
 
   // Setup Guide Modal
   const modal = document.getElementById('setup-modal');
-  document.getElementById('btn-show-setup')?.addEventListener('click', () => {
-    if (modal) modal.style.display = 'flex';
-  });
+  document.getElementById('btn-show-setup')?.addEventListener('click', () => openSetupGuide());
   document.getElementById('btn-close-modal')?.addEventListener('click', () => {
     if (modal) modal.style.display = 'none';
+  });
+  modal?.addEventListener('keydown', e => {
+    if (e.key === 'Escape') modal.style.display = 'none';
   });
 
   // Diagnostics / Debug Modal
@@ -1576,12 +1654,14 @@ function setupEventListeners() {
         njbBadge.style.color = debugInfo.has_system_libnjb ? '#4ade80' : '#f87171';
       }
       if (logsPre) {
-        if (debugInfo.logs && debugInfo.logs.length > 0) {
-          logsPre.textContent = debugInfo.logs.join('\n');
-          logsPre.parentElement?.scrollTo({ top: logsPre.parentElement.scrollHeight, behavior: 'smooth' });
-        } else {
-          logsPre.textContent = 'No hardware logs recorded yet. Is the device plugged in?';
-        }
+        // The header line makes a pasted bug report self-explanatory
+        const header = `Dell Digital Jukebox Manager ${debugInfo.app_version} on ${debugInfo.os}; ` +
+          `player: ${debugInfo.device ?? 'none detected'}; libnjb tools: ${debugInfo.has_system_libnjb ? 'found' : 'missing'}`;
+        const body = debugInfo.logs && debugInfo.logs.length > 0
+          ? debugInfo.logs.join('\n')
+          : 'No hardware logs recorded yet. Is the device plugged in?';
+        logsPre.textContent = `${header}\n\n${body}`;
+        logsPre.parentElement?.scrollTo({ top: logsPre.parentElement.scrollHeight, behavior: 'smooth' });
       }
     } catch (e) {
       if (logsPre) logsPre.textContent = `Failed to fetch logs: ${e}`;
@@ -1600,54 +1680,127 @@ function setupEventListeners() {
   });
   document.getElementById('btn-copy-debug-logs')?.addEventListener('click', () => {
     if (logsPre && logsPre.textContent) {
-      navigator.clipboard.writeText(logsPre.textContent);
-      showToast('Debug logs copied to clipboard!', 'success');
+      copyText(logsPre.textContent, 'Logs copied.');
     }
   });
 
-  // Copy udev rule
   document.getElementById('btn-copy-udev')?.addEventListener('click', () => {
-    const code = document.getElementById('udev-code-block')?.innerText;
-    if (code) {
-      navigator.clipboard.writeText(code);
-      showToast('Udev rules copied to clipboard!', 'success');
-    }
+    const code = document.getElementById('udev-code-block')?.textContent;
+    if (code) copyText(code, 'Commands copied.');
   });
 
-  // Drag and Drop Files
-  setupDragAndDrop();
+  setupPlaylistDialog();
 
-  // New Playlist Button
-  document.getElementById('btn-new-playlist')?.addEventListener('click', async () => {
-    const name = prompt('Enter a name for the new playlist:');
-    if (name && name.trim()) {
-      const initialTrackIds = currentTracks.length > 0 ? [currentTracks[0].id] : [];
-      await bridge.createPlaylist(name.trim(), initialTrackIds);
+  // Nothing here takes dropped files: stop a drop from opening the file in place of the app
+  ['dragover', 'drop'].forEach(type => document.addEventListener(type, e => e.preventDefault()));
+}
+
+function copyText(text: string, done: string) {
+  navigator.clipboard.writeText(text).then(
+    () => showToast(done, 'success', 2500),
+    err => showToast(`Couldn't copy: ${err}`, 'error'),
+  );
+}
+
+/** The USB Setup Guide, with this computer's section first and the Linux commands from the app */
+async function openSetupGuide() {
+  const modal = document.getElementById('setup-modal');
+  if (!modal) return;
+  const os = driverOs || (navigator.userAgent.includes('Windows') ? 'windows' : navigator.userAgent.includes('Mac') ? 'macos' : 'linux');
+  document.querySelectorAll<HTMLElement>('#setup-modal .guide-section').forEach(section => {
+    const mine = section.dataset.os === os;
+    section.classList.toggle('guide-current', mine);
+    if (mine) section.parentElement?.prepend(section);
+  });
+  modal.style.display = 'flex';
+  const block = document.getElementById('udev-code-block');
+  if (block && !block.dataset.loaded) {
+    try {
+      const rules = (await bridge.getUdevRules()).trim();
+      block.textContent = [
+        '# Debian / Ubuntu: the tools the app uses to talk to the player',
+        'sudo apt install libnjb-tools',
+        '',
+        '# Let the logged-in user reach the player without sudo',
+        '# (the .deb package of this app installs this rule for you)',
+        "sudo tee /etc/udev/rules.d/60-dell-dj.rules > /dev/null <<'EOF'",
+        rules,
+        'EOF',
+        'sudo udevadm control --reload-rules && sudo udevadm trigger',
+      ].join('\n');
+      block.dataset.loaded = 'true';
+    } catch (err) {
+      block.textContent = `Couldn't load the udev rule: ${err}`;
+    }
+  }
+}
+
+// ---------- New playlist ----------
+function playlistDialogTracks(): Track[] {
+  return lastRenderedTracks;
+}
+
+function openPlaylistDialog() {
+  const modal = document.getElementById('playlist-modal');
+  const input = document.getElementById('playlist-name-input') as HTMLInputElement | null;
+  const songs = document.getElementById('playlist-songs');
+  const create = document.getElementById('playlist-create') as HTMLButtonElement | null;
+  if (!modal || !input || !songs || !create) return;
+  if (tracksLoading) {
+    showToast("Wait for the player's songs to finish loading first.", 'info');
+    return;
+  }
+  const tracks = playlistDialogTracks();
+  songs.textContent = tracks.length > 0
+    ? `It will hold the ${plural(tracks.length, 'song')} shown in the Tracks tab: ${describeCurrentView()}. ` +
+      'To use other songs, pick an artist, album or genre there (or search) first.'
+    : 'The Tracks tab shows no songs right now, so the playlist will be empty. ' +
+      'To fill it, pick an artist, album or genre there (or search) first.';
+  input.value = '';
+  create.disabled = false;
+  modal.style.display = 'flex';
+  input.focus();
+}
+
+function closePlaylistDialog() {
+  const modal = document.getElementById('playlist-modal');
+  if (modal) modal.style.display = 'none';
+}
+
+function setupPlaylistDialog() {
+  document.getElementById('btn-new-playlist')?.addEventListener('click', openPlaylistDialog);
+  document.getElementById('playlist-close')?.addEventListener('click', closePlaylistDialog);
+  document.getElementById('playlist-cancel')?.addEventListener('click', closePlaylistDialog);
+  const modal = document.getElementById('playlist-modal');
+  modal?.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closePlaylistDialog();
+  });
+
+  const create = async () => {
+    const input = document.getElementById('playlist-name-input') as HTMLInputElement | null;
+    const btn = document.getElementById('playlist-create') as HTMLButtonElement | null;
+    const name = input?.value.trim() ?? '';
+    if (!name) {
+      showToast('Enter a name for the playlist.', 'info');
+      input?.focus();
+      return;
+    }
+    if (btn) btn.disabled = true;
+    try {
+      const ids = playlistDialogTracks().map(t => t.id);
+      await bridge.createPlaylist(name, ids);
+      closePlaylistDialog();
+      showToast(`Created the playlist "${name}" with ${plural(ids.length, 'song')}.`, 'success', 4000);
       await refreshPlaylists();
+    } catch (err) {
+      showToast(`${err}`, 'error', 8000);
+    } finally {
+      if (btn) btn.disabled = false;
     }
-  });
-
-  // Auto-Sync Scanner
-  document.getElementById('btn-scan-folder')?.addEventListener('click', async () => {
-    const input = document.getElementById('sync-folder-input') as HTMLInputElement;
-    const folder = input?.value.trim();
-    const resultsDiv = document.getElementById('sync-results');
-
-    // Simulate scanning directory
-    if (resultsDiv) {
-      resultsDiv.style.display = 'block';
-      const statFound = document.getElementById('sync-stat-found');
-      const statNew = document.getElementById('sync-stat-new');
-      const statSize = document.getElementById('sync-stat-size');
-
-      if (statFound) statFound.textContent = '18';
-      if (statNew) statNew.textContent = '14';
-      if (statSize) statSize.textContent = '76.4 MB';
-    }
-  });
-
-  document.getElementById('btn-execute-sync')?.addEventListener('click', async () => {
-    showToast('Synchronization complete! All new tracks have been added to your Dell Digital Jukebox.', 'success');
+  };
+  document.getElementById('playlist-create')?.addEventListener('click', create);
+  document.getElementById('playlist-name-input')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') create();
   });
 }
 
@@ -1736,9 +1889,9 @@ function setupScrollWheelController() {
 
     if (currentLcdState?.screen_mode === 'now_playing') {
       if (direction === 'down') {
-        await (window as any).nextTrack();
+        await nextTrack();
       } else {
-        await (window as any).prevTrack();
+        await prevTrack();
       }
     } else if (currentLcdState?.screen_mode === 'menu') {
       // Spinning quickly speeds up: steps within 120ms of each other move further
@@ -1868,111 +2021,6 @@ function setupBacklightController() {
     document.getElementById(id)?.addEventListener('click', () => {
       backlight?.wake();
     });
-  });
-}
-
-function setupDragAndDrop() {
-  const dropZone = document.getElementById('drop-zone');
-  const filePicker = document.getElementById('file-picker') as HTMLInputElement;
-  const pendingWrap = document.getElementById('pending-wrap');
-  const pendingList = document.getElementById('pending-list');
-  const btnStartTransfer = document.getElementById('btn-start-transfer');
-  const btnCancelPending = document.getElementById('btn-cancel-pending');
-
-  let pendingFiles: File[] = [];
-
-  ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
-    dropZone?.addEventListener(eventName, preventDefaults, false);
-    document.body.addEventListener(eventName, preventDefaults, false);
-  });
-
-  function preventDefaults(e: Event) {
-    e.preventDefault();
-    e.stopPropagation();
-  }
-
-  dropZone?.addEventListener('dragover', () => dropZone.classList.add('dragover'));
-  dropZone?.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
-
-  dropZone?.addEventListener('drop', (e: DragEvent) => {
-    dropZone.classList.remove('dragover');
-    if (e.dataTransfer && e.dataTransfer.files.length > 0) {
-      handleFiles(Array.from(e.dataTransfer.files));
-    }
-  });
-
-  filePicker?.addEventListener('change', () => {
-    if (filePicker.files && filePicker.files.length > 0) {
-      handleFiles(Array.from(filePicker.files));
-    }
-  });
-
-  function handleFiles(files: File[]) {
-    pendingFiles = files.filter(f => {
-      const ext = f.name.split('.').pop()?.toLowerCase();
-      return ext === 'mp3' || ext === 'wma' || ext === 'wav';
-    });
-
-    if (pendingFiles.length === 0) {
-      showToast('Please drop MP3, WMA, or WAV audio files.', 'error');
-      return;
-    }
-
-    if (pendingWrap && pendingList) {
-      pendingWrap.style.display = 'block';
-      pendingList.innerHTML = pendingFiles.map(f => `
-        <div class="pending-item">
-          <span>🎵 ${escapeHtml(f.name)}</span>
-          <span style="color: var(--text-muted);">${formatBytes(f.size)}</span>
-        </div>
-      `).join('');
-    }
-  }
-
-  btnCancelPending?.addEventListener('click', () => {
-    pendingFiles = [];
-    if (pendingWrap) pendingWrap.style.display = 'none';
-  });
-
-  btnStartTransfer?.addEventListener('click', async () => {
-    if (pendingFiles.length === 0) return;
-
-    // Show simulated USB transfer on the LCD screen
-    currentLcdState = await bridge.controlLcd('menu_mode');
-    const viewSync = document.getElementById('lcd-view-sync');
-    const viewPlaying = document.getElementById('lcd-view-playing');
-    const viewMenu = document.getElementById('lcd-view-menu');
-    const modeLabel = document.getElementById('lcd-mode-label');
-
-    if (modeLabel) modeLabel.textContent = 'USB TRANSFER';
-    viewPlaying?.classList.add('lcd-view-hidden');
-    viewMenu?.classList.add('lcd-view-hidden');
-    viewSync?.classList.remove('lcd-view-hidden');
-
-    for (const f of pendingFiles) {
-      const cleanTitle = f.name.replace(/\.[^/.]+$/, "");
-      await bridge.uploadVirtualTrack({
-        title: cleanTitle,
-        artist: "Imported Artist",
-        album: "Synced Album",
-        genre: "Music",
-        filesize_bytes: f.size,
-        filename: f.name,
-      });
-    }
-
-    pendingFiles = [];
-    if (pendingWrap) pendingWrap.style.display = 'none';
-
-    await refreshTracks();
-    await refreshDeviceStatus();
-
-    // Reset LCD to Now Playing
-    setTimeout(async () => {
-      currentLcdState = await bridge.controlLcd('now_playing_mode');
-      renderLcd(currentLcdState);
-      showToast('Tracks transferred successfully to Dell Digital Jukebox!', 'success');
-    }, 1200);
   });
 }
 

@@ -2,12 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Dell Digital Jukebox Manager</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700&family=VT323&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -16,8 +12,8 @@
       <header class="app-header">
         <div class="brand">
           <div class="brand-text">
-            <h1>DELL Digital Jukebox Manager</h1>
-            <span class="gen-badge">1st Generation (2003)</span>
+            <h1>Dell Digital Jukebox Manager</h1>
+            <span class="gen-badge">1st Generation</span>
           </div>
         </div>
 
@@ -40,12 +36,12 @@
         <div class="alert-content">
           <span class="alert-icon">⚡</span>
           <div class="alert-text">
-            <strong id="driver-alert-title">Driver Action Needed</strong>
-            <span id="driver-alert-msg">Windows requires the USB driver to talk to your Dell DJ.</span>
+            <strong id="driver-alert-title">Setup Needed</strong>
+            <span id="driver-alert-msg"></span>
           </div>
         </div>
         <div class="alert-actions">
-          <button class="btn btn-primary btn-sm" id="btn-install-driver-banner">Install Driver (1-Click)</button>
+          <button class="btn btn-primary btn-sm" id="btn-install-driver-banner">Install Driver</button>
           <button class="btn btn-secondary btn-xs" id="btn-dismiss-alert">Dismiss</button>
         </div>
       </div>
@@ -196,23 +192,23 @@
           <!-- Quick Actions on Hardware -->
           <div class="hardware-info-card">
             <div class="info-row">
-              <span class="info-label">Owner String:</span>
+              <span class="info-label">Owner:</span>
               <div class="owner-edit-wrap">
-                <input type="text" id="input-owner-name" value="My DJ" class="input-sm" />
+                <input type="text" id="input-owner-name" value="" maxlength="79" placeholder="–" class="input-sm" aria-label="Owner name shown on the player" spellcheck="false" />
                 <button class="btn btn-secondary btn-xs" id="btn-save-owner">Save</button>
               </div>
             </div>
             <div class="info-row">
               <span class="info-label">Firmware:</span>
-              <span class="info-val" id="val-firmware">v1.10.05</span>
+              <span class="info-val" id="val-firmware">–</span>
             </div>
             <div class="info-row">
               <span class="info-label">Power:</span>
               <span class="info-val" id="val-power" title="As reported by the Dell DJ when it connected">–</span>
             </div>
             <div class="info-row">
-              <span class="info-label">Protocol:</span>
-              <span class="info-val" id="val-protocol">Creative PDE (0x413c:0x4500)</span>
+              <span class="info-label">USB ID:</span>
+              <span class="info-val" id="val-usb-id" title="The player's USB vendor:product ID">–</span>
             </div>
           </div>
         </aside>
@@ -253,13 +249,11 @@
             </div>
           </div>
 
-          <!-- Tabs: Music Library, Playlists, Transfer, Sync -->
+          <!-- Tabs: Music Library, Playlists -->
           <div class="tabs-container">
             <nav class="tabs-nav">
-              <button class="tab-btn active" data-tab="tab-tracks">Tracks (<span id="tab-tracks-count">4</span>)</button>
-              <button class="tab-btn" data-tab="tab-playlists">Playlists (<span id="tab-playlists-count">1</span>)</button>
-              <button class="tab-btn" data-tab="tab-upload">Add / Transfer Music</button>
-              <button class="tab-btn" data-tab="tab-sync">Folder Auto-Sync</button>
+              <button class="tab-btn active" data-tab="tab-tracks">Tracks (<span id="tab-tracks-count">…</span>)</button>
+              <button class="tab-btn" data-tab="tab-playlists">Playlists (<span id="tab-playlists-count">…</span>)</button>
             </nav>
 
             <div class="tab-content active" id="tab-tracks">
@@ -270,14 +264,11 @@
                   <input type="text" id="track-search-input" placeholder="Search by title, artist, or album..." />
                 </div>
                 <div class="table-actions">
-                  <button class="btn btn-secondary btn-sm" id="btn-refresh-tracks" title="Reload tracks from Dell DJ">
+                  <button class="btn btn-secondary btn-sm" id="btn-refresh-tracks" title="Read the songs and playlists from the player again">
                     🔄 Refresh
                   </button>
                   <button class="btn btn-secondary btn-sm" id="btn-copy-to-computer" title="Copy songs from the Dell DJ to a folder on this computer">
                     ⬇ Copy to Computer
-                  </button>
-                  <button class="btn btn-primary btn-sm" id="btn-quick-add">
-                    + Add Tracks
                   </button>
                 </div>
               </div>
@@ -321,7 +312,7 @@
             <div class="tab-content" id="tab-playlists">
               <div class="playlist-manager">
                 <div class="playlist-header">
-                  <h3>On-Device Playlists</h3>
+                  <h3>Playlists on the Player</h3>
                   <button class="btn btn-primary btn-sm" id="btn-new-playlist">+ New Playlist</button>
                 </div>
                 <div class="playlists-grid" id="playlists-grid">
@@ -329,104 +320,60 @@
                 </div>
               </div>
             </div>
-
-            <!-- Tab: Add / Transfer Music -->
-            <div class="tab-content" id="tab-upload">
-              <div class="upload-zone" id="drop-zone">
-                <div class="drop-icon">🎵</div>
-                <h4>Drag & Drop Audio Files Here</h4>
-                <p>Supports MP3, WMA, and WAV files. ID3 tags are extracted automatically.</p>
-                <div class="upload-actions">
-                  <label class="btn btn-primary">
-                    Browse Audio Files
-                    <input type="file" id="file-picker" multiple accept=".mp3,.wma,.wav" style="display:none;" />
-                  </label>
-                </div>
-              </div>
-
-              <!-- Pending upload list -->
-              <div class="pending-uploads-wrap" id="pending-wrap" style="display: none;">
-                <h4>Ready to Transfer</h4>
-                <div class="pending-list" id="pending-list"></div>
-                <div class="pending-footer">
-                  <button class="btn btn-secondary" id="btn-cancel-pending">Cancel</button>
-                  <button class="btn btn-success" id="btn-start-transfer">Transfer to Dell DJ</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Tab: Folder Auto-Sync -->
-            <div class="tab-content" id="tab-sync">
-              <div class="sync-panel">
-                <div class="card sync-config-card">
-                  <h4>Music Library Synchronization</h4>
-                  <p>Point to your local music directory on your PC. The manager compares your collection with the tracks already on your Dell DJ and transfers any missing songs.</p>
-                  
-                  <div class="sync-folder-picker">
-                    <input type="text" id="sync-folder-input" placeholder="C:\Users\Music" class="input-lg" />
-                    <button class="btn btn-secondary" id="btn-scan-folder">Scan Directory</button>
-                  </div>
-                </div>
-
-                <div class="sync-results" id="sync-results" style="display: none;">
-                  <h4>Scan Summary</h4>
-                  <div class="sync-stats-grid">
-                    <div class="stat-box">
-                      <span class="stat-number" id="sync-stat-found">0</span>
-                      <span class="stat-label">Files Found</span>
-                    </div>
-                    <div class="stat-box">
-                      <span class="stat-number" id="sync-stat-new">0</span>
-                      <span class="stat-label">New to Add</span>
-                    </div>
-                    <div class="stat-box">
-                      <span class="stat-number" id="sync-stat-size">0 MB</span>
-                      <span class="stat-label">Total Size</span>
-                    </div>
-                  </div>
-                  <button class="btn btn-primary btn-lg" id="btn-execute-sync">Start Sync Transfer</button>
-                </div>
-              </div>
-            </div>
           </div>
         </section>
       </main>
 
-      <!-- USB Setup Guide Modal -->
+      <!-- USB Setup Guide Modal (main.ts puts this computer's section first) -->
       <div class="modal-backdrop" id="setup-modal" style="display: none;">
-        <div class="modal-card">
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="setup-title">
           <div class="modal-header">
-            <h3>Dell Digital Jukebox USB Setup (Linux & Windows)</h3>
-            <button class="modal-close" id="btn-close-modal">&times;</button>
+            <h3 id="setup-title">Connecting your Dell DJ</h3>
+            <button type="button" class="modal-close" id="btn-close-modal" aria-label="Close">&times;</button>
           </div>
           <div class="modal-body">
-            <div class="guide-section">
-              <h4>1. Linux (Ubuntu) - Non-Root USB Access</h4>
-              <p>To let this application communicate with your Dell DJ without needing <code>sudo</code>, install <code>libnjb-tools</code> and set up the udev rule:</p>
-              <div class="code-box">
-                <pre id="udev-code-block"># Install libnjb tools
-sudo apt update && sudo apt install -y libnjb-tools
+            <p>The app talks to the player with the command-line programs from <a href="https://libnjb.sourceforge.net/" target="_blank" rel="noopener noreferrer">libnjb</a>. Supported players: Dell Digital Jukebox (1st and 2nd generation) and Dell Pocket DJ.</p>
 
-# Place rule in /etc/udev/rules.d/60-dell-dj.rules
-echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="413c", ATTR{idProduct}=="4500", MODE="0666", GROUP="plugdev"' | sudo tee /etc/udev/rules.d/60-dell-dj.rules
-echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="413c", ATTR{idProduct}=="4501", MODE="0666", GROUP="plugdev"' | sudo tee -a /etc/udev/rules.d/60-dell-dj.rules
-sudo udevadm control --reload-rules && sudo udevadm trigger</pre>
-                <button class="btn btn-secondary btn-xs btn-copy" id="btn-copy-udev">Copy Command</button>
+            <div class="guide-section" data-os="windows">
+              <h4>Windows 10 &amp; 11</h4>
+              <p>The installer includes libnjb and sets up the player's USB driver (libusb-win32), so plugging the player in should just work.</p>
+              <p>If the app asks for a driver anyway (for example because Zadig gave the player the WinUSB driver, which libnjb can't use), click <strong>Install Driver</strong> and approve the administrator prompt.</p>
+              <div style="margin: 12px 0;">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-modal-install-driver">Install Driver</button>
               </div>
             </div>
 
-            <div class="guide-section">
-              <h4>2. Windows 10 & 11 - Automated WinUSB Driver</h4>
-              <p>Windows 10 and 11 communicate with the Dell DJ using Microsoft's built-in WinUSB driver.</p>
-              <div style="margin: 12px 0;">
-                <button class="btn btn-primary btn-sm" id="btn-modal-install-driver">
-                  Install Windows Driver (1-Click)
-                </button>
-              </div>
-              <p style="margin-top: 10px;">Or install manually using libwdi from an Administrator command prompt:</p>
+            <div class="guide-section" data-os="linux">
+              <h4>Linux</h4>
+              <p>Install libnjb's tools and allow your user to reach the player without <code>sudo</code>. On other distributions, install libnjb's sample programs (<code>njb-tracks</code>, <code>njb-gettr</code>…) from your package manager or build libnjb 2.2.7 from source.</p>
               <div class="code-box">
-                <pre>drivers\wdi-simple.exe -n "Dell Digital Jukebox" -m "Dell" -v 0x413C -p 0x4500 -t 0</pre>
+                <pre id="udev-code-block">Loading…</pre>
+                <button type="button" class="btn btn-secondary btn-xs btn-copy" id="btn-copy-udev">Copy</button>
               </div>
+            </div>
+
+            <div class="guide-section" data-os="macos">
+              <h4>macOS</h4>
+              <p>macOS has no ready-made package of libnjb's tools: build libnjb 2.2.7 from source (it needs libusb-compat) and copy its sample programs (<code>njb-tracks</code>, <code>njb-gettr</code>, <code>njb-pl</code>…) to <code>/usr/local/bin</code> or <code>/opt/homebrew/bin</code>. The app finds them there.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- New playlist -->
+      <div class="modal-backdrop" id="playlist-modal" style="display: none;">
+        <div class="modal-card confirm-card" role="dialog" aria-modal="true" aria-labelledby="playlist-title">
+          <div class="modal-header">
+            <h3 id="playlist-title">New playlist</h3>
+            <button type="button" class="modal-close" id="playlist-close" aria-label="Close">&times;</button>
+          </div>
+          <div class="modal-body">
+            <label for="playlist-name-input"><strong>Name</strong></label>
+            <input type="text" id="playlist-name-input" class="input-lg" maxlength="64" spellcheck="false" style="width: 100%; margin: 6px 0 12px;" />
+            <p id="playlist-songs" class="backup-sub"></p>
+            <div class="confirm-actions">
+              <button type="button" class="btn btn-secondary" id="playlist-cancel">Cancel</button>
+              <button type="button" class="btn btn-primary" id="playlist-create">Create playlist</button>
             </div>
           </div>
         </div>
@@ -495,7 +442,7 @@ sudo udevadm control --reload-rules && sudo udevadm trigger</pre>
       <div class="modal-backdrop" id="debug-modal" style="display: none;">
         <div class="modal-card" style="max-width: 800px; width: 90%;">
           <div class="modal-header">
-            <h3>Hardware Diagnostics & Real-time Debug Logs</h3>
+            <h3>Logs &amp; Diagnostics</h3>
             <button class="modal-close" id="btn-close-debug-modal">&times;</button>
           </div>
           <div class="modal-body">

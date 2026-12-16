@@ -46,7 +46,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_device_status,
             get_tracks,
-            upload_track_file,
             delete_track_file,
             set_device_owner,
             get_playlists,
@@ -54,7 +53,6 @@ pub fn run() {
             delete_playlist_by_id,
             get_lcd_display,
             control_lcd,
-            scan_local_folder,
             generate_udev_rules,
             check_driver_status,
             install_system_driver,

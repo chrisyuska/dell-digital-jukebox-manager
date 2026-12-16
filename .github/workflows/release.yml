@@ -32,6 +32,10 @@ on:
     tags:
       - 'v*'
 
+# Jobs get only what they need (the release job adds contents: write)
+permissions:
+  contents: read
+
 jobs:
   setup-matrix:
     runs-on: ubuntu-latest
@@ -40,8 +44,10 @@ jobs:
     steps:
       - id: set-matrix
         shell: bash
+        env:
+          TARGET_INPUT: ${{ inputs.target_platform }}
         run: |
-          TARGET="${{ inputs.target_platform || 'all' }}"
+          TARGET="${TARGET_INPUT:-all}"
           echo "Selected target platform: $TARGET"
 
           WIN_ENTRY='{"platform":"windows-2022","target":"windows","name":"windows-x64","args":"--bundles msi,nsis"}'
@@ -78,53 +84,48 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Synchronize version in package.json, Cargo.toml, and tauri.conf.json with the release tag
       - name: Synchronize version from release tag
         id: sync-version
         shell: bash
+        # Inputs go through the environment, never straight into the script text
+        env:
+          TAG_INPUT: ${{ inputs.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          RAW_TAG="${{ inputs.tag_name || github.ref_name }}"
+          RAW_TAG="${TAG_INPUT:-$REF_NAME}"
           # Strip leading 'v' if present (e.g. v0.1.21 -> 0.1.21)
           CLEAN_VERSION="${RAW_TAG#v}"
           # If not valid semver (e.g. branch push like 'main'), fallback to version in tauri.conf.json
-          if [[ ! "$CLEAN_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
-            CLEAN_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version || '1.0.0'")
+          if [[ ! "$CLEAN_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            CLEAN_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
           fi
+          export CLEAN_VERSION
           FULL_TAG="v${CLEAN_VERSION}"
           echo "Setting release version to: ${CLEAN_VERSION} (tag: ${FULL_TAG})"
           echo "clean_version=${CLEAN_VERSION}" >> $GITHUB_OUTPUT
           echo "full_tag=${FULL_TAG}" >> $GITHUB_OUTPUT
 
-          # Update package.json
+          # Write the version into package.json, tauri.conf.json and Cargo.toml
           node -e "
             const fs = require('fs');
-            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-            pkg.version = '${CLEAN_VERSION}';
-            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
-          "
-
-          # Update src-tauri/tauri.conf.json
-          node -e "
-            const fs = require('fs');
-            const tauri = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8'));
-            tauri.version = '${CLEAN_VERSION}';
-            fs.writeFileSync('src-tauri/tauri.conf.json', JSON.stringify(tauri, null, 2) + '\n');
-          "
-
-          # Update Cargo.toml
-          node -e "
-            const fs = require('fs');
-            let cargo = fs.readFileSync('Cargo.toml', 'utf8');
-            cargo = cargo.replace(/^version\s*=\s*\"[^\"]+\"/m, 'version = \"${CLEAN_VERSION}\"');
-            fs.writeFileSync('Cargo.toml', cargo);
+            const v = process.env.CLEAN_VERSION;
+            for (const file of ['package.json', 'src-tauri/tauri.conf.json']) {
+              const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+              json.version = v;
+              fs.writeFileSync(file, JSON.stringify(json, null, 2) + '\n');
+            }
+            const cargoPath = 'src-tauri/Cargo.toml';
+            const cargo = fs.readFileSync(cargoPath, 'utf8');
+            fs.writeFileSync(cargoPath, cargo.replace(/^version\s*=\s*\"[^\"]+\"/m, 'version = \"' + v + '\"'));
           "
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Setup Rust toolchain
@@ -157,138 +158,15 @@ jobs:
         with:
           arch: x64
 
-      # Build libwdi (wdi-simple.exe) so Windows installer & app bundle the WinUSB self-signing engine
-      - name: Build libwdi wdi-simple.exe
+      # wdi-simple.exe: installs the libusb-win32 driver the bundled libnjb tools need (pinned commit,
+      # checksum-verified downloads; see the script)
+      - name: Build libwdi (wdi-simple.exe)
         if: startsWith(matrix.platform, 'windows')
         shell: pwsh
-        run: |
-          Write-Host "Cloning pbatard/libwdi repository..."
-          git clone --depth 1 https://github.com/pbatard/libwdi.git libwdi-src
-          Push-Location libwdi-src
-          $currentDir = (Get-Location).Path
+        run: '& .\drivers\build-libwdi.ps1'
 
-          # 1. Download and extract WDK redistributable for WinUSB coinstaller files (WdfCoInstaller / WinUSBCoInstaller)
-          $wdkMsi = Join-Path $currentDir "wdk-redist.msi"
-          $wdkOut = Join-Path $currentDir "wdk"
-          Write-Host "Downloading WDK redistributable..."
-          if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-            & curl.exe -L "https://go.microsoft.com/fwlink/p/?LinkID=253170" -o $wdkMsi
-          } else {
-            Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkID=253170" -OutFile $wdkMsi
-          }
-
-          Write-Host "Extracting WDK redistributable via msiexec..."
-          $msiProc = Start-Process -FilePath "msiexec.exe" -ArgumentList "/a", "`"$wdkMsi`"", "/qn", "TARGETDIR=`"$wdkOut`"" -Wait -NoNewWindow -PassThru
-          if ($msiProc.ExitCode -ne 0) {
-            throw "msiexec extraction failed with exit code $($msiProc.ExitCode)"
-          }
-
-          # 2. Locate extracted coinstallers and organize into standard redist hierarchy
-          $wdfFiles = Get-ChildItem -Path $wdkOut -Filter "WdfCoInstaller01011.dll" -Recurse
-          if (-not $wdfFiles) {
-            throw "WdfCoInstaller01011.dll was not found after extracting wdk-redist.msi"
-          }
-          $wdf64 = $wdfFiles | Where-Object { $_.FullName -like "*x64*" -or $_.FullName -like "*amd64*" -or $_.Length -gt 1700000 } | Select-Object -First 1
-          $wdf86 = $wdfFiles | Where-Object { $_.FullName -ne $wdf64.FullName } | Select-Object -First 1
-
-          $winusbFiles = Get-ChildItem -Path $wdkOut -Filter "winusbcoinstaller2.dll" -Recurse
-          $winusb64 = $winusbFiles | Where-Object { $_.FullName -like "*x64*" -or $_.FullName -like "*amd64*" -or $_.Length -gt 900000 } | Select-Object -First 1
-          $winusb86 = $winusbFiles | Where-Object { $_.FullName -ne $winusb64.FullName } | Select-Object -First 1
-
-          $redistDir = Get-ChildItem -Path $wdkOut -Directory -Filter "redist" -Recurse | Select-Object -First 1
-          if (-not $redistDir) {
-            $redistDir = New-Item -ItemType Directory -Force -Path (Join-Path $wdkOut "redist")
-          }
-          $wdkPath = $redistDir.Parent.FullName.Replace('\', '/')
-          Write-Host "Configuring WDK coinstallers in $wdkPath/redist..."
-
-          function Copy-SafeItem($source, $destination) {
-            if ($source -and (Test-Path $source)) {
-              $destDir = Split-Path -Parent $destination
-              if (-not (Test-Path $destDir)) { New-Item -ItemType Directory -Force -Path $destDir | Out-Null }
-              $srcPath = (Get-Item $source).FullName
-              if (Test-Path $destination) {
-                $dstPath = (Get-Item $destination).FullName
-                if ($srcPath -eq $dstPath) { return }
-              }
-              Copy-Item -Path $source -Destination $destination -Force
-            }
-          }
-
-          foreach ($sub in @("wdf\x64", "wdf\amd64", "winusb\x64", "winusb\amd64")) {
-            $dir = Join-Path $redistDir.FullName $sub
-            if ($wdf64) { Copy-SafeItem $wdf64.FullName (Join-Path $dir "WdfCoInstaller01011.dll") }
-            if ($winusb64) { Copy-SafeItem $winusb64.FullName (Join-Path $dir "winusbcoinstaller2.dll") }
-          }
-          foreach ($sub in @("wdf\x86", "winusb\x86")) {
-            $dir = Join-Path $redistDir.FullName $sub
-            if ($wdf86) { Copy-SafeItem $wdf86.FullName (Join-Path $dir "WdfCoInstaller01011.dll") }
-            if ($winusb86) { Copy-SafeItem $winusb86.FullName (Join-Path $dir "winusbcoinstaller2.dll") }
-          }
-
-          # 2.5 Download libusb-win32 binary package for embedding into libwdi
-          $libusbZip = Join-Path $currentDir "libusb-win32.zip"
-          $libusbDir = Join-Path $currentDir "libusb-win32-bin"
-          if (-not (Test-Path $libusbDir)) {
-            Write-Host "Downloading libusb-win32 for embedding into libwdi..."
-            & curl.exe -sL "https://downloads.sourceforge.net/project/libusb-win32/libusb-win32-releases/1.2.7.3/libusb-win32-bin-1.2.7.3.zip" -o $libusbZip
-            Expand-Archive -Path $libusbZip -DestinationPath $currentDir -Force
-            $extracted = Get-ChildItem -Path $currentDir -Directory -Filter "libusb-win32-bin-*" | Select-Object -First 1
-            if ($extracted) { Rename-Item -Path $extracted.FullName -NewName "libusb-win32-bin" }
-          }
-          $libusbPath = (Join-Path $currentDir "libusb-win32-bin").Replace('\', '/')
-
-          # 3. Configure msvc\config.h (point WDK_DIR and LIBUSB0_DIR to extracted files; disable unused ARM64)
-          if (Test-Path "msvc\config.h") {
-            $cfg = Get-Content "msvc\config.h" -Raw
-            $cfg = $cfg -replace '(?m)^\s*#\s*define\s+WDK_DIR\s+.*', "#define WDK_DIR `"$wdkPath`""
-            $cfg = $cfg -replace '(?m)^\s*#\s*define\s+LIBUSB0_DIR\s+.*', "#define LIBUSB0_DIR `"$libusbPath`""
-            $cfg = $cfg -replace '(?m)^\s*#\s*define\s+LIBUSBK_DIR\s+.*', '//#define LIBUSBK_DIR'
-            $cfg = $cfg -replace '(?m)^\s*#\s*define\s+OPT_ARM\b', '//#define OPT_ARM'
-            Set-Content "msvc\config.h" $cfg
-          }
-
-          # 4. Remove installer_arm64 dependency from libwdi project files
-          @("libwdi\.msvc\libwdi_static.vcxproj", "libwdi\.msvc\libwdi_dll.vcxproj") | ForEach-Object {
-            if (Test-Path $_) {
-              $content = Get-Content $_ -Raw
-              $content = $content -replace '(?s)<ProjectReference Include="installer_arm64\.vcxproj">.*?</ProjectReference>', ''
-              Set-Content $_ $content
-            }
-          }
-
-          # 5. Remove installer_arm64 and zadig from libwdi.sln
-          if (Test-Path "libwdi.sln") {
-            $sln = Get-Content "libwdi.sln" -Raw
-            $sln = $sln -replace '(?s)Project\("\{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942\}"\)\s*=\s*"installer_arm64".*?EndProject\r?\n', ''
-            $sln = $sln -replace '(?s)Project\("\{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942\}"\)\s*=\s*"zadig".*?EndProject\r?\n', ''
-            $sln = $sln -replace '(?m)^\s*\{6AC16F78-F266-4AE0-BD63-550A55F54C15\}.*\r?\n', ''
-            $sln = $sln -replace '(?m)^\s*\{F7F7842F-2912-454E-ADF5-0B22987946E2\}.*\r?\n', ''
-            Set-Content "libwdi.sln" $sln
-          }
-
-          # 6. Retarget toolset to $(DefaultPlatformToolset) so it compiles cleanly on any MSVC version
-          Get-ChildItem -Recurse -Filter "*.vcxproj" | ForEach-Object {
-            (Get-Content $_.FullName) -replace '<PlatformToolset>v143</PlatformToolset>', '<PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>' | Set-Content $_.FullName
-          }
-
-          # 7. Build solution directly without /t switch (libwdi.sln maps Win32-only embedder/installer_x86 to Win32 and others to x64)
-          Write-Host "Building libwdi.sln (Release | x64)..."
-          msbuild libwdi.sln /p:Configuration=Release /p:Platform=x64 /v:minimal
-
-          Pop-Location
-          New-Item -ItemType Directory -Force -Path drivers | Out-Null
-          $wdiExe = Get-ChildItem -Path libwdi-src -Filter "wdi-simple.exe" -Recurse | Select-Object -First 1
-          if ($wdiExe) {
-            Write-Host "Found compiled libwdi tool: $($wdiExe.FullName)"
-            Copy-Item $wdiExe.FullName drivers\wdi-simple.exe -Force
-            Write-Host "Staged drivers\wdi-simple.exe successfully"
-          } else {
-            Write-Error "wdi-simple.exe was not found after building libwdi"
-          }
-
-      # Build and bundle libnjb CLI binaries for Windows (x64)
-      - name: Build libnjb CLI utilities for Windows
+      # The njb-*.exe tools the app runs, plus libusb0.dll
+      - name: Build libnjb tools for Windows
         if: startsWith(matrix.platform, 'windows')
         shell: pwsh
         run: |
@@ -308,19 +186,21 @@ jobs:
           releaseBody: |
             ## Dell Digital Jukebox Manager ${{ steps.sync-version.outputs.full_tag }}
 
-            Music manager for the 1st Generation Dell Digital Jukebox (Dell DJ 15 / DJ 20).
+            Manage the music on a Dell Digital Jukebox (1st or 2nd generation) or Dell Pocket DJ.
 
-            ### Included Packages:
-            - **Windows**: `.msi` and `.exe` (NSIS installer)
-            - **Debian / Ubuntu**: `.deb` package and `.AppImage`
-            - **macOS**: `.dmg` (Universal binary for Apple Silicon & Intel)
+            ### Downloads
+            - **Windows**: the `-setup.exe` installer (recommended) or `.msi`. Includes libnjb and the USB driver installer.
+            - **Debian / Ubuntu**: `.deb` (installs the udev rule; also run `sudo apt install libnjb-tools`) or `.AppImage`
+            - **macOS**: `.dmg` (Apple Silicon and Intel). Needs libnjb's tools built separately; see the README.
+
+            Not affiliated with Dell or Creative.
           releaseDraft: ${{ inputs.draft || false }}
           prerelease: ${{ inputs.prerelease || false }}
           args: ${{ matrix.args }}
 
       # Also upload raw bundle artifacts to GitHub Actions run for direct download
       - name: Upload build artifacts to GitHub Actions
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dell-dj-manager-${{ matrix.name }}
           path: |

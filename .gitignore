@@ -56,6 +56,10 @@ src-tauri/gen/
 .DS_Store
 Thumbs.db
 
-# libwdi build temp folders
+# Windows build scripts' work folders and outputs (drivers/build-*.ps1)
 libwdi-src/
 libwdi-build/
+libnjb-build/
+drivers/wdi-simple.exe
+src-tauri/binaries/*
+!src-tauri/binaries/.gitkeep

@@ -1,196 +1,120 @@
-// Dell Digital Jukebox Manager - Backend Bridge
-import type { BackupStatus, DeviceStatus, DriverStatus, LcdDisplayState, Playlist, Track } from './utils';
+// Dell Digital Jukebox Manager - calls into the Rust side of the desktop app (Tauri)
+import type { BackupStatus, DebugInfo, DeviceStatus, DriverStatus, LcdDisplayState, Playlist, Track } from './utils';
+
+type Invoke = (command: string, args?: Record<string, unknown>) => Promise<any>;
+
+export const NOT_IN_APP = 'This page only works inside the Dell Digital Jukebox Manager app (run it with "npm run tauri dev").';
+
+/** The app's invoke function, or null when the page is opened in a plain browser */
+export function findInvoke(): Invoke | null {
+  const tauri = (globalThis as any).window?.__TAURI__;
+  return typeof tauri?.core?.invoke === 'function' ? tauri.core.invoke : null;
+}
 
 export class BackendBridge {
-  public isTauri: boolean;
+  private readonly invokeFn: Invoke | null;
 
-  constructor(forceTauri?: boolean) {
-    if (typeof forceTauri === 'boolean') {
-      this.isTauri = forceTauri;
-    } else {
-      this.isTauri = typeof (globalThis as any).window !== 'undefined' && typeof (globalThis as any).window.__TAURI__ !== 'undefined';
-    }
+  /** `invoke` stands in for the app's in tests */
+  constructor(invoke?: Invoke) {
+    this.invokeFn = invoke ?? findInvoke();
   }
 
-  async getDeviceStatus(): Promise<DeviceStatus> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('get_device_status', {});
-    }
-    const res = await fetch('/api/status');
-    return res.json();
+  /** False when the page isn't running inside the app */
+  get available(): boolean {
+    return this.invokeFn !== null;
   }
 
-  async getTracks(): Promise<Track[]> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('get_tracks', {});
-    }
-    const res = await fetch('/api/tracks');
-    return res.json();
+  private call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+    if (!this.invokeFn) return Promise.reject(new Error(NOT_IN_APP));
+    return this.invokeFn(command, args);
   }
 
-  async deleteTrack(id: number): Promise<void> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('delete_track_file', { trackId: id });
-    }
-    await fetch(`/api/tracks/${id}`, { method: 'DELETE' });
+  getDeviceStatus(): Promise<DeviceStatus> {
+    return this.call('get_device_status');
   }
 
-  async uploadVirtualTrack(track: Partial<Track>): Promise<Track> {
-    const res = await fetch('/api/tracks/upload', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(track),
-    });
-    return res.json();
+  getTracks(): Promise<Track[]> {
+    return this.call('get_tracks');
   }
 
-  async setOwnerName(newOwner: string): Promise<void> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('set_device_owner', { ownerName: newOwner });
-    }
-    await fetch('/api/owner', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ owner_name: newOwner }),
-    });
+  deleteTrack(id: number): Promise<void> {
+    return this.call('delete_track_file', { trackId: id });
   }
 
-  async getPlaylists(): Promise<Playlist[]> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('get_playlists', {});
-    }
-    const res = await fetch('/api/playlists');
-    return res.json();
+  setOwnerName(newOwner: string): Promise<void> {
+    return this.call('set_device_owner', { ownerName: newOwner });
   }
 
-  async createPlaylist(name: string, trackIds: number[]): Promise<Playlist> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('create_new_playlist', { name, trackIds });
-    }
-    const res = await fetch('/api/playlists', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, track_ids: trackIds }),
-    });
-    return res.json();
+  getPlaylists(): Promise<Playlist[]> {
+    return this.call('get_playlists');
   }
 
-  async deletePlaylist(id: number): Promise<void> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('delete_playlist_by_id', { id });
-    }
-    await fetch(`/api/playlists/${id}`, { method: 'DELETE' });
+  createPlaylist(name: string, trackIds: number[]): Promise<Playlist> {
+    return this.call('create_new_playlist', { name, trackIds });
   }
 
-  async getLcdDisplay(): Promise<LcdDisplayState> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('get_lcd_display', {});
-    }
-    const res = await fetch('/api/lcd');
-    return res.json();
+  deletePlaylist(id: number): Promise<void> {
+    return this.call('delete_playlist_by_id', { id });
   }
 
-  async controlLcd(action: string, param?: string): Promise<LcdDisplayState> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('control_lcd', { action, param });
-    }
-    const res = await fetch('/api/lcd/control', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, param }),
-    });
-    return res.json();
+  getLcdDisplay(): Promise<LcdDisplayState> {
+    return this.call('get_lcd_display');
   }
 
-  async getUdevRules(): Promise<string> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('generate_udev_rules', {});
-    }
-    const res = await fetch('/api/udev');
-    return res.text();
+  controlLcd(action: string, param?: string): Promise<LcdDisplayState> {
+    return this.call('control_lcd', { action, param });
   }
 
-  async checkDriverStatus(): Promise<DriverStatus> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('check_driver_status', {});
-    }
-    const res = await fetch('/api/driver/status');
-    return res.json();
+  getUdevRules(): Promise<string> {
+    return this.call('generate_udev_rules');
   }
 
-  async installDriver(): Promise<string> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('install_system_driver', {});
-    }
-    const res = await fetch('/api/driver/install', { method: 'POST' });
-    const data = await res.json();
-    return data.message || 'Driver install command executed';
+  checkDriverStatus(): Promise<DriverStatus> {
+    return this.call('check_driver_status');
   }
 
-  async getDebugInfo(): Promise<{ hardware_connected: boolean; has_system_libnjb: boolean; logs: string[] }> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('get_debug_info', {});
-    }
-    const res = await fetch('/api/debug');
-    return res.json();
+  installDriver(): Promise<string> {
+    return this.call('install_system_driver');
   }
 
-  /** Copy a track off the connected Dell DJ; resolves to the audio file's bytes (desktop app only) */
-  async getTrackAudio(trackId: number): Promise<ArrayBuffer> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('get_track_audio', { trackId });
-    }
-    throw new Error('Playing device tracks needs the desktop app');
+  getDebugInfo(): Promise<DebugInfo> {
+    return this.call('get_debug_info');
   }
 
-  // ---------- Copying songs from the player to the computer (desktop app only) ----------
-
-  async defaultBackupFolder(): Promise<string> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('default_backup_folder', {});
-    }
-    return '';
-  }
-
-  /** Opens the system folder picker; resolves null if cancelled */
-  async pickFolder(start?: string): Promise<string | null> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('pick_folder', { start: start || null });
-    }
-    return null;
-  }
-
-  async startBackup(trackIds: number[], dest: string, exportPlaylists: boolean): Promise<void> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('start_backup', { trackIds, dest, exportPlaylists });
-    }
-    throw new Error('Copying songs needs the desktop app');
-  }
-
-  async getBackupStatus(): Promise<BackupStatus | null> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('get_backup_status', {});
-    }
-    return null;
-  }
-
-  async cancelBackup(): Promise<void> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('cancel_backup', {});
-    }
-  }
-
-  async openFolder(path: string): Promise<void> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('open_folder', { path });
-    }
+  /** Copy a track off the connected Dell DJ; resolves to the audio file's bytes */
+  getTrackAudio(trackId: number): Promise<ArrayBuffer> {
+    return this.call('get_track_audio', { trackId });
   }
 
   /** Percent (0-100) of the current track copy */
-  async getTrackAudioProgress(): Promise<number> {
-    if (this.isTauri) {
-      return (globalThis as any).window.__TAURI__.core.invoke('get_track_audio_progress', {});
-    }
-    return 0;
+  getTrackAudioProgress(): Promise<number> {
+    return this.call('get_track_audio_progress');
+  }
+
+  // ---------- Copying songs from the player to the computer ----------
+
+  defaultBackupFolder(): Promise<string> {
+    return this.call('default_backup_folder');
+  }
+
+  /** Opens the system folder picker; resolves null if cancelled */
+  pickFolder(start?: string): Promise<string | null> {
+    return this.call('pick_folder', { start: start || null });
+  }
+
+  startBackup(trackIds: number[], dest: string, exportPlaylists: boolean): Promise<void> {
+    return this.call('start_backup', { trackIds, dest, exportPlaylists });
+  }
+
+  getBackupStatus(): Promise<BackupStatus> {
+    return this.call('get_backup_status');
+  }
+
+  cancelBackup(): Promise<void> {
+    return this.call('cancel_backup');
+  }
+
+  openFolder(path: string): Promise<void> {
+    return this.call('open_folder', { path });
   }
 }

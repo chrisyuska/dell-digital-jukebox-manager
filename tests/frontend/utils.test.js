@@ -10,7 +10,8 @@ import {
   getPlaylistTracks,
   getBatteryBars,
   calculateMarqueeDuration,
-  validateVirtualTrack,
+  formatTrackLength,
+  formatBitrate,
   BacklightController,
   compareText,
   groupLabel,
@@ -166,8 +167,11 @@ test('calculateStorage correctly breaks down audio, system, and free space', () 
   assert.equal(stats15Gb.freeGb, '10.8');
   assert.equal(stats15Gb.totalGb, '14.0');
 
-  // Edge cases
+  assert.equal(stats15Gb.known, true);
+
+  // Capacity not reported yet: flagged as unknown rather than shown as a tiny disk
   const edgeStats = calculateStorage([], 0, -10);
+  assert.equal(edgeStats.known, false);
   assert.equal(edgeStats.totalMb, 1);
   assert.equal(edgeStats.freeMb, 0);
 });
@@ -210,30 +214,11 @@ test('calculateMarqueeDuration clamps between 8 and 24 seconds', () => {
   assert.equal(calculateMarqueeDuration(1000), 24);
 });
 
-test('validateVirtualTrack validates required fields and value ranges', () => {
-  const valid = validateVirtualTrack({
-    title: 'Good Title',
-    artist: 'Good Artist',
-    year: 2003,
-    bitrate_kbps: 192,
-  });
-  assert.equal(valid.valid, true);
-  assert.equal(valid.errors.length, 0);
-
-  const missing = validateVirtualTrack({});
-  assert.equal(missing.valid, false);
-  assert.ok(missing.errors.includes('Track title is required'));
-  assert.ok(missing.errors.includes('Artist name is required'));
-
-  const invalidRanges = validateVirtualTrack({
-    title: 'T',
-    artist: 'A',
-    year: 1850,
-    bitrate_kbps: -5,
-  });
-  assert.equal(invalidRanges.valid, false);
-  assert.ok(invalidRanges.errors.includes('Year must be between 1900 and 2100'));
-  assert.ok(invalidRanges.errors.includes('Bitrate must be greater than 0'));
+test('formatTrackLength and formatBitrate show a dash for values the player did not report', () => {
+  assert.equal(formatTrackLength(216), '03:36');
+  assert.equal(formatTrackLength(0), '–');
+  assert.equal(formatBitrate(192), '192 kbps');
+  assert.equal(formatBitrate(0), '–');
 });
 
 test('BacklightController initializes lit and manages activity timeouts', async () => {

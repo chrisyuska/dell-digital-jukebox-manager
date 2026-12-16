@@ -36,7 +36,7 @@ pub struct DeviceStatus {
     pub tracks_count: usize,
     pub playlists_count: usize,
     pub is_simulated: bool,
-    pub connection_mode: String, // "Hardware (libnjb)", "Hardware (Direct USB)", or "Simulated Device"
+    pub connection_mode: String, // shown in the header, e.g. "Connected over USB" or "Simulated Device"
     /// True while device info (owner, firmware, storage) is still being read from connected hardware
     #[serde(default)]
     pub device_info_loading: bool,
@@ -44,18 +44,12 @@ pub struct DeviceStatus {
     /// Some(false) when on battery, None when not read (simulator, or handshake failed)
     #[serde(default)]
     pub external_power: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TransferProgress {
-    pub current_file: String,
-    pub current_track_index: usize,
-    pub total_tracks: usize,
-    pub percent_complete: f32,
-    pub bytes_transferred: u64,
-    pub total_bytes: u64,
-    pub speed_kbps: f32,
-    pub status_message: String,
+    /// USB vendor:product ID of the connected player, e.g. "041E:4111" (None in the simulator)
+    #[serde(default)]
+    pub usb_id: Option<String>,
+    /// A player is connected but the libnjb command-line tools (njb-*) weren't found
+    #[serde(default)]
+    pub tools_missing: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -144,49 +138,25 @@ mod tests {
             connection_mode: "Simulated Device".to_string(),
             device_info_loading: false,
             external_power: None,
+            usb_id: None,
+            tools_missing: false,
         };
 
         let json = serde_json::to_string(&status).expect("failed to serialize DeviceStatus");
         let deserialized: DeviceStatus = serde_json::from_str(&json).expect("failed to deserialize DeviceStatus");
 
-        assert_eq!(deserialized.connected, true);
+        assert!(deserialized.connected);
         assert_eq!(deserialized.model_name, "Dell Digital Jukebox 20GB (1st Gen)");
         assert_eq!(deserialized.owner_name, "My DJ");
         assert_eq!(deserialized.firmware_version, "v1.10.05");
         assert_eq!(deserialized.battery_percent, 85);
-        assert_eq!(deserialized.is_charging, false);
+        assert!(!deserialized.is_charging);
         assert_eq!(deserialized.total_space_mb, 19_073);
         assert_eq!(deserialized.free_space_mb, 14_200);
         assert_eq!(deserialized.tracks_count, 60);
         assert_eq!(deserialized.playlists_count, 2);
-        assert_eq!(deserialized.is_simulated, true);
+        assert!(deserialized.is_simulated);
         assert_eq!(deserialized.connection_mode, "Simulated Device");
-    }
-
-    #[test]
-    fn test_transfer_progress_serialization_roundtrip() {
-        let progress = TransferProgress {
-            current_file: "01 - The Middle.mp3".to_string(),
-            current_track_index: 1,
-            total_tracks: 10,
-            percent_complete: 25.5,
-            bytes_transferred: 1_200_000,
-            total_bytes: 4_800_000,
-            speed_kbps: 1024.0,
-            status_message: "Transferring track 1 of 10...".to_string(),
-        };
-
-        let json = serde_json::to_string(&progress).expect("failed to serialize TransferProgress");
-        let deserialized: TransferProgress = serde_json::from_str(&json).expect("failed to deserialize TransferProgress");
-
-        assert_eq!(deserialized.current_file, "01 - The Middle.mp3");
-        assert_eq!(deserialized.current_track_index, 1);
-        assert_eq!(deserialized.total_tracks, 10);
-        assert!((deserialized.percent_complete - 25.5).abs() < f32::EPSILON);
-        assert_eq!(deserialized.bytes_transferred, 1_200_000);
-        assert_eq!(deserialized.total_bytes, 4_800_000);
-        assert!((deserialized.speed_kbps - 1024.0).abs() < f32::EPSILON);
-        assert_eq!(deserialized.status_message, "Transferring track 1 of 10...");
     }
 
     #[test]
@@ -215,7 +185,7 @@ mod tests {
         assert_eq!(deserialized.elapsed_sec, 19);
         assert_eq!(deserialized.total_sec, 162);
         assert_eq!(deserialized.battery_bars, 4);
-        assert_eq!(deserialized.is_playing, true);
+        assert!(deserialized.is_playing);
         assert_eq!(deserialized.volume_level, 18);
         assert_eq!(deserialized.scroll_index, 0);
         assert_eq!(deserialized.menu_items.len(), 2);

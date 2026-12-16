@@ -38,6 +38,20 @@ export interface DeviceStatus {
   playlists_count: number;
   is_simulated: boolean;
   connection_mode: string;
+  /** USB vendor:product ID of the connected player, e.g. "041E:4111" (absent in the simulator) */
+  usb_id?: string | null;
+  /** A player is connected but the libnjb command-line tools weren't found */
+  tools_missing?: boolean;
+}
+
+/** What Logs / Diagnostics shows (mirrors get_debug_info in commands.rs) */
+export interface DebugInfo {
+  app_version: string;
+  os: string;
+  hardware_connected: boolean;
+  device: string | null;
+  has_system_libnjb: boolean;
+  logs: string[];
 }
 
 export interface LcdDisplayState {
@@ -85,6 +99,8 @@ export interface DriverStatus {
 }
 
 export interface StorageStats {
+  /** False until the player has reported its capacity: the other numbers are then meaningless */
+  known: boolean;
   totalMb: number;
   freeMb: number;
   usedMb: number;
@@ -120,6 +136,16 @@ export function formatLcdTime(sec: number, isRemaining: boolean = false): string
   const pad = (n: number) => (n < 10 ? '0' : '') + n;
   const timeStr = `${pad(h)}:${pad(m)}:${pad(s)}`;
   return isRemaining ? `-${timeStr}` : timeStr;
+}
+
+/** A track's length for the table; "–" when the player didn't report one */
+export function formatTrackLength(sec: number): string {
+  return sec > 0 ? formatDuration(sec) : '–';
+}
+
+/** A track's bitrate for the table; "–" when it couldn't be worked out */
+export function formatBitrate(kbps: number): string {
+  return kbps > 0 ? `${kbps} kbps` : '–';
 }
 
 /**
@@ -235,6 +261,7 @@ export function visibleWindow(length: number, index: number, rows: number): { st
  * Calculate Dell DJ storage breakdown stats
  */
 export function calculateStorage(tracks: Track[], totalMb: number, freeMb: number): StorageStats {
+  const known = totalMb > 0;
   const safeTotalMb = Math.max(1, totalMb);
   const safeFreeMb = Math.min(safeTotalMb, Math.max(0, freeMb));
   const usedMb = safeTotalMb - safeFreeMb;
@@ -269,6 +296,7 @@ export function calculateStorage(tracks: Track[], totalMb: number, freeMb: numbe
   }
 
   return {
+    known,
     totalMb: safeTotalMb,
     freeMb: safeFreeMb,
     usedMb,
@@ -315,29 +343,6 @@ export function getBatteryBars(batteryPercent: number): number {
  */
 export function calculateMarqueeDuration(contentWidth: number): number {
   return Math.max(8, Math.min(24, Math.round(contentWidth / 22)));
-}
-
-/**
- * Validates a virtual track metadata payload before uploading
- */
-export function validateVirtualTrack(track: Partial<Track>): { valid: boolean; errors: string[] } {
-  const errors: string[] = [];
-  if (!track.title || track.title.trim().length === 0) {
-    errors.push('Track title is required');
-  }
-  if (!track.artist || track.artist.trim().length === 0) {
-    errors.push('Artist name is required');
-  }
-  if (track.year !== undefined && (track.year < 1900 || track.year > 2100)) {
-    errors.push('Year must be between 1900 and 2100');
-  }
-  if (track.bitrate_kbps !== undefined && track.bitrate_kbps <= 0) {
-    errors.push('Bitrate must be greater than 0');
-  }
-  return {
-    valid: errors.length === 0,
-    errors,
-  };
 }
 
 /**
