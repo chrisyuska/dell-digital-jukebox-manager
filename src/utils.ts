@@ -91,6 +91,44 @@ export interface BackupStatus {
   drm_protected: number;
 }
 
+/** A song file found in the files and folders picked to add to the player */
+export interface FoundSong {
+  path: string;
+  size: number;
+  title: string;
+  artist: string;
+  album: string;
+}
+
+/** The songs in what was picked, and what was left out */
+export interface ScanResult {
+  songs: FoundSong[];
+  other_audio: number;
+  other_kinds: string[];
+  too_big: number;
+}
+
+/** Progress of adding songs to the player (mirrors the Rust UploadStatus) */
+export interface UploadStatus {
+  running: boolean;
+  total: number;
+  done: number;
+  sent: number;
+  failed: { title: string; error: string }[];
+  current: string | null;
+  current_percent: number;
+  current_bytes: number;
+  bytes_total: number;
+  bytes_done: number;
+  bytes_sent: number;
+  send_secs: number;
+  cancel_requested: boolean;
+  cancelled: boolean;
+  stopped_reason: string | null;
+  simulated: boolean;
+  retry_paths: string[];
+}
+
 export interface DriverStatus {
   os: string;
   driver_installed: boolean;
@@ -450,3 +488,25 @@ export class BacklightController {
   }
 }
 
+
+/** Artist, album and title, ignoring case and spacing: two songs with the same key are the same song */
+export function songKey(song: { artist: string; album: string; title: string }): string {
+  return [song.artist, song.album, song.title].map(s => s.trim().toLowerCase().replace(/\s+/g, ' ')).join('\u0000');
+}
+
+/**
+ * Songs picked to add, each marked `duplicate` if the player already has it or it was picked
+ * earlier in the list (e.g. the same song in two folders)
+ */
+export function markDuplicateSongs<T extends { artist: string; album: string; title: string }>(
+  picked: T[],
+  onPlayer: { artist: string; album: string; title: string }[],
+): { song: T; duplicate: boolean }[] {
+  const seen = new Set(onPlayer.map(songKey));
+  return picked.map(song => {
+    const key = songKey(song);
+    const duplicate = seen.has(key);
+    seen.add(key);
+    return { song, duplicate };
+  });
+}

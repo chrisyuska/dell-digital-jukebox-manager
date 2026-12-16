@@ -21,6 +21,8 @@ import {
   groupTracks,
   visibleWindow,
   formatTimeLeft,
+  songKey,
+  markDuplicateSongs,
 } from '../../dist-test/utils.js';
 
 test('formatDuration formats seconds correctly', () => {
@@ -348,4 +350,27 @@ test('formatTimeLeft rounds to friendly units', () => {
   assert.equal(formatTimeLeft(80 * 60), 'about 1 hr 20 min left');
   assert.equal(formatTimeLeft(-1), '');
   assert.equal(formatTimeLeft(Infinity), '');
+});
+
+test('songKey ignores case and spacing', () => {
+  assert.equal(
+    songKey({ artist: ' Muse', album: 'Absolution ', title: 'Time  Is Running Out' }),
+    songKey({ artist: 'muse', album: 'ABSOLUTION', title: 'time is running out' }),
+  );
+  assert.notEqual(songKey({ artist: 'Muse', album: 'A', title: 'B' }), songKey({ artist: 'Muse', album: 'AB', title: '' }));
+});
+
+test('markDuplicateSongs flags songs on the player and songs picked twice', () => {
+  const onPlayer = [{ artist: 'Muse', album: 'Absolution', title: 'Hysteria' }];
+  const picked = [
+    { path: 'a.mp3', artist: 'MUSE', album: 'Absolution', title: 'Hysteria' },
+    { path: 'b.mp3', artist: 'Muse', album: 'Absolution', title: 'Butterflies and Hurricanes' },
+    { path: 'c/b.mp3', artist: 'Muse', album: 'Absolution', title: 'Butterflies and Hurricanes' },
+  ];
+  assert.deepEqual(markDuplicateSongs(picked, onPlayer).map(m => [m.song.path, m.duplicate]), [
+    ['a.mp3', true],
+    ['b.mp3', false],
+    ['c/b.mp3', true],
+  ]);
+  assert.deepEqual(markDuplicateSongs([], onPlayer), []);
 });

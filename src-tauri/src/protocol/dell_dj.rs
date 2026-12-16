@@ -3,7 +3,6 @@ use crate::models::{DeviceStatus, LcdDisplayState, Playlist, Track};
 use crate::protocol::hidden_command;
 use crate::protocol::njb::{self, TagValue, TrackTag};
 use crate::protocol::simulator::SIMULATOR;
-use id3::{Tag, TagLike};
 use once_cell::sync::Lazy;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -543,7 +542,8 @@ impl DjManager {
                             .is_none_or(|t| t.elapsed() >= DEVICE_INFO_RETRY);
                     (should_query, gave_up)
                 };
-                if should_query {
+                // Not while a song is being sent or copied: the read would wait behind it and time out
+                if should_query && njb::is_idle() {
                     Self::spawn_device_info_refresh();
                 } else {
                     Self::maybe_refresh_power();
@@ -606,141 +606,30 @@ impl DjManager {
         sim.tracks.clone()
     }
 
-    /// Upload an audio track from the local computer to the Dell DJ.
-    ///
-    /// Not wired to the interface yet. Before it is, it needs each song's real length: ID3 tags
-    /// rarely carry it (`tag.duration()` reads TLEN only), and the player stores whatever it's
-    /// given. On Windows, libnjb also opens the file with the ANSI C runtime, so paths outside
-    /// the system code page need copying to a plain path first.
-    pub fn upload_track(file_path: &str, force_simulation: bool) -> Result<Track, String> {
-        let path = Path::new(file_path);
-        if !path.exists() {
-            return Err(format!("File does not exist: {}", file_path));
+    /// Whether changes go to the connected player (true) or the simulator (false); an error
+    /// when a player is connected but can't be used
+    pub fn uses_hardware() -> Result<bool, String> {
+        Self::use_hardware(false)
+    }
+
+    /// A song just sent to the player, so the cached library has it without re-reading the player
+    pub fn add_sent_track(track: Track) {
+        HARDWARE_CACHE.lock().unwrap().tracks.push(track);
+    }
+
+    /// The player's contents changed: re-read its free space at the next status poll
+    pub fn storage_changed() {
+        Self::invalidate_device_info();
+    }
+
+    /// Average bitrate from a file's size and length, or 0 if either is unknown
+    pub fn bitrate_kbps(filesize_bytes: u64, length_sec: u32) -> u32 {
+        if length_sec > 0 && filesize_bytes > 0 {
+            let calc = (filesize_bytes * 8) / (length_sec as u64 * 1000);
+            (calc as u32).clamp(32, 1411)
+        } else {
+            0
         }
-
-        let filename = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("track.mp3")
-            .to_string();
-
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-
-        let codec = match ext.as_str() {
-            "mp3" => "MP3",
-            "wma" => "WMA",
-            "wav" => "WAV",
-            _ => "MP3",
-        };
-
-        // Extract metadata using ID3 tag reader
-        let mut title = filename.trim_end_matches(&format!(".{}", ext)).to_string();
-        let mut artist = "Unknown Artist".to_string();
-        let mut album = "Unknown Album".to_string();
-        let mut genre = "Unknown Genre".to_string();
-        let mut year = 0;
-        let mut track_nr = 0;
-        let mut length_sec = 0;
-        let bitrate_kbps = 0;
-
-        if let Ok(tag) = Tag::read_from_path(path) {
-            if let Some(t) = tag.title() {
-                title = t.to_string();
-            }
-            if let Some(a) = tag.artist() {
-                artist = a.to_string();
-            }
-            if let Some(al) = tag.album() {
-                album = al.to_string();
-            }
-            if let Some(g) = tag.genre() {
-                genre = g.to_string();
-            }
-            if let Some(y) = tag.year() {
-                year = y as u16;
-            }
-            if let Some(tr) = tag.track() {
-                track_nr = tr as u16;
-            }
-            if let Some(dur) = tag.duration() {
-                length_sec = dur / 1000;
-            }
-        }
-
-        let metadata = std::fs::metadata(path).map_err(|e| e.to_string())?;
-        let filesize_bytes = metadata.len();
-
-        if Self::use_hardware(force_simulation)? {
-            let filesize = u32::try_from(filesize_bytes).map_err(|_| "That file is too big for the player.".to_string())?;
-            // Allow 30s plus ~150 KB/s of transfer
-            let timeout = Duration::from_secs(30 + filesize_bytes / 150_000);
-            let (path_s, codec_s, title_s, artist_s, album_s, genre_s, filename_s) = (
-                file_path.to_string(), codec.to_string(), title.clone(), artist.clone(),
-                album.clone(), genre.clone(), filename.clone(),
-            );
-            let new_id = njb::run("send track", timeout, move |device| {
-                device.send_track(
-                    &path_s,
-                    &njb::NewTrack {
-                        codec: &codec_s,
-                        title: &title_s,
-                        artist: &artist_s,
-                        album: &album_s,
-                        genre: &genre_s,
-                        year,
-                        track_nr,
-                        length_sec: length_sec.min(u16::MAX as u32) as u16,
-                        filesize,
-                        filename: &filename_s,
-                    },
-                )
-            })
-            .map_err(|e| format!("Couldn't send the track: {}", e))?;
-
-            // Invalidate track cache to force fresh reload
-            Self::invalidate_device_info();
-            let mut cache = HARDWARE_CACHE.lock().unwrap();
-            cache.tracks.clear();
-
-            return Ok(Track {
-                id: new_id,
-                title,
-                artist,
-                album,
-                genre,
-                year,
-                track_nr,
-                length_sec,
-                bitrate_kbps,
-                filesize_bytes,
-                filename,
-                codec: codec.to_string(),
-            });
-        }
-
-        // Simulator path
-        let mut sim = SIMULATOR.lock().unwrap();
-        let new_id = sim.next_track_id();
-        let track = Track {
-            id: new_id,
-            title,
-            artist,
-            album,
-            genre,
-            year,
-            track_nr,
-            length_sec,
-            bitrate_kbps,
-            filesize_bytes,
-            filename,
-            codec: codec.to_string(),
-        };
-        sim.add_track(track.clone());
-        Ok(track)
     }
 
     /// Delete a track by ID
@@ -1025,12 +914,7 @@ impl DjManager {
             }
         }
 
-        let bitrate_kbps = if length_sec > 0 && filesize_bytes > 0 {
-            let calc = (filesize_bytes * 8) / (length_sec as u64 * 1000);
-            (calc as u32).clamp(32, 1411)
-        } else {
-            0
-        };
+        let bitrate_kbps = Self::bitrate_kbps(filesize_bytes, length_sec);
 
         Some(Track {
             id: tag.id,
@@ -1051,14 +935,9 @@ impl DjManager {
 
 #[cfg(test)]
 mod tests {
-    /// Tests that read or change the shared simulator take this, so they can run in parallel with the rest
-    static SIM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    fn sim_lock() -> std::sync::MutexGuard<'static, ()> {
-        SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner())
-    }
+    use crate::protocol::simulator::sim_lock;
 
     use super::*;
-    use std::io::Write;
 
     #[test]
     fn test_get_status_simulation() {
@@ -1233,30 +1112,6 @@ mod tests {
         assert!(DjManager::validate_owner_name(&"x".repeat(80)).is_err());
         // The limit is in bytes: 40 two-byte letters are 80 bytes
         assert!(DjManager::validate_owner_name(&"é".repeat(40)).is_err());
-    }
-
-    #[test]
-    fn test_upload_track_missing_file() {
-        let res = DjManager::upload_track("/path/to/definitely/nonexistent/song.mp3", true);
-        assert!(res.is_err());
-        assert!(res.unwrap_err().contains("File does not exist"));
-    }
-
-    #[test]
-    fn test_upload_track_simulation_path() {
-        let _sim = sim_lock();
-        let temp_dir = std::env::temp_dir();
-        let test_file = temp_dir.join("test_upload_track.mp3");
-        let mut file = std::fs::File::create(&test_file).expect("failed to create temp file");
-        file.write_all(b"ID3 dummy audio content").expect("failed to write temp file");
-
-        let res = DjManager::upload_track(test_file.to_str().unwrap(), true);
-        assert!(res.is_ok());
-        let track = res.unwrap();
-        assert_eq!(track.filename, "test_upload_track.mp3");
-        assert_eq!(track.codec, "MP3");
-
-        let _ = std::fs::remove_file(&test_file);
     }
 
     #[test]

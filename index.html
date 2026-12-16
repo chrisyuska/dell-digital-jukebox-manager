@@ -263,6 +263,9 @@
                   <input type="text" id="track-search-input" placeholder="Search by title, artist, or album..." />
                 </div>
                 <div class="table-actions">
+                  <button class="btn btn-primary btn-sm" id="btn-add-songs" title="Add songs from this computer to the Dell DJ">
+                    <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add Songs
+                  </button>
                   <button class="btn btn-secondary btn-sm" id="btn-refresh-tracks" title="Read the songs and playlists from the player again">
                     <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></svg> Refresh
                   </button>
@@ -439,6 +442,46 @@
             <div class="confirm-actions">
               <button type="button" class="btn btn-secondary" id="backup-cancel">Cancel</button>
               <button type="button" class="btn btn-primary" id="backup-start">Start copying</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Add songs from the computer to the player -->
+      <div class="modal-backdrop" id="add-songs-modal" style="display: none;">
+        <div class="modal-card backup-card" role="dialog" aria-modal="true" aria-labelledby="add-songs-title">
+          <div class="modal-header">
+            <h3 id="add-songs-title">Add songs to your Dell DJ</h3>
+            <button type="button" class="modal-close" id="add-songs-close" aria-label="Close">&times;</button>
+          </div>
+          <div class="modal-body">
+            <div class="add-songs-pick">
+              <button type="button" class="btn btn-secondary" id="add-songs-files">
+                <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg> Choose Files…
+              </button>
+              <button type="button" class="btn btn-secondary" id="add-songs-folders">
+                <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> Choose Folders…
+              </button>
+            </div>
+            <p class="backup-hint">The Dell DJ plays MP3, WMA and WAV files. Folders are searched with all their subfolders. You can choose more than once.</p>
+
+            <div class="add-songs-summary">
+              <div class="add-songs-heading">
+                <strong id="add-songs-count">No songs chosen yet</strong>
+                <button type="button" class="btn btn-secondary btn-xs" id="add-songs-clear" hidden>Clear</button>
+              </div>
+              <ul class="add-songs-list" id="add-songs-list" hidden></ul>
+              <p class="backup-sub" id="add-songs-notes" hidden></p>
+            </div>
+
+            <label class="backup-check">
+              <input type="checkbox" id="add-songs-skip-dupes" checked />
+              Skip songs the player already has (same artist, album and title)
+            </label>
+
+            <div class="confirm-actions">
+              <button type="button" class="btn btn-secondary" id="add-songs-cancel">Cancel</button>
+              <button type="button" class="btn btn-primary" id="add-songs-start" disabled>Add songs</button>
             </div>
           </div>
         </div>

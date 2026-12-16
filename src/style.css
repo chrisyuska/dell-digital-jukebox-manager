@@ -1167,9 +1167,15 @@ body {
   max-width: 400px;
 }
 
-.search-box input {
+.search-box:focus-within {
+  border-color: var(--accent-cyan);
+}
+
+/* Specific enough to beat the general text-input style below: the box is the border */
+.search-box input[type="text"] {
   background: none;
   border: none;
+  padding: 0;
   color: var(--text-primary);
   font-size: 13px;
   width: 100%;
@@ -2063,6 +2069,70 @@ span.is-loading {
   gap: 8px;
   align-items: center;
   cursor: pointer;
+}
+
+/* Add-songs dialog */
+.add-songs-pick {
+  display: flex;
+  gap: 8px;
+}
+
+.add-songs-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.add-songs-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.add-songs-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-app);
+  font-size: 13px;
+}
+
+.add-songs-list[hidden],
+.add-songs-summary [hidden] {
+  display: none;
+}
+
+.add-songs-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 10px;
+}
+
+.add-songs-list li span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.add-songs-list li.skipped {
+  color: var(--text-muted);
+}
+
+.add-songs-tag {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.add-songs-warning {
+  color: var(--accent-danger);
 }
 
 /* Icons drawn as inline SVG: emoji need an emoji font, which Linux (and WSL) often lack */

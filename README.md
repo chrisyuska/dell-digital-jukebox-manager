@@ -11,6 +11,8 @@ use the same protocol and are recognized, but haven't been tested yet.
 - **Browse** the player's music by artist, album, playlist or genre, or as one list, with search
 - **Play on the computer**: play the player's songs through the computer's speakers (MP3 and WAV;
   WMA too on Windows)
+- **Add songs**: add MP3, WMA and WAV songs from the computer, picking files or whole folders.
+  Songs the player already has are skipped
 - **Copy to the computer**: back the player's songs up into `Artist/Album/NN - Title` folders, with
   tags and `.m3u8` playlists. Stop any time; the next copy picks up where it left off
 - **Playlists**: create and delete playlists on the player

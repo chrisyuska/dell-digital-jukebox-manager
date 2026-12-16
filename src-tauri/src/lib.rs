@@ -65,7 +65,14 @@ pub fn run() {
             start_backup,
             get_backup_status,
             cancel_backup,
-            open_folder
+            open_folder,
+            pick_song_files,
+            pick_song_folders,
+            scan_songs,
+            start_upload,
+            get_upload_status,
+            get_uploaded_tracks,
+            cancel_upload
         ])
         .build(tauri::generate_context!())
         .expect("error while running Dell DJ Manager application")

@@ -1,8 +1,10 @@
+pub mod audio_file;
 pub mod dell_dj;
 pub mod backup;
 pub mod driver_detector;
 pub mod njb;
 pub mod simulator;
+pub mod upload;
 pub mod wma;
 
 /// Creates a `std::process::Command` that suppresses console windows on Windows

@@ -2,6 +2,7 @@ use crate::models::{DeviceStatus, LcdDisplayState, Playlist, Track};
 use crate::protocol::backup::{self, BackupStatus};
 use crate::protocol::dell_dj::{get_debug_logs, DjManager};
 use crate::protocol::driver_detector::{DriverDetector, DriverStatus};
+use crate::protocol::upload::{self, ScanResult, UploadStatus};
 use std::path::{Path, PathBuf};
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
@@ -223,4 +224,75 @@ pub fn open_folder(app: tauri::AppHandle, path: String) -> Result<(), String> {
         return Err(format!("{} isn't a folder.", path));
     }
     app.opener().open_path(path, None::<String>).map_err(|e| e.to_string())
+}
+
+// ---------- Add songs from the computer to the player ----------
+
+/// The system's file picker, for choosing songs; resolves to the files chosen (none if cancelled)
+#[tauri::command]
+pub async fn pick_song_files(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Choose songs to add to the Dell DJ")
+            .add_filter("Songs the Dell DJ plays", &["mp3", "wma", "wav", "MP3", "WMA", "WAV"])
+            .blocking_pick_files()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|p| p.into_path().ok())
+            .map(|p| p.display().to_string())
+            .collect()
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))
+}
+
+/// The system's folder picker, for choosing folders of songs
+#[tauri::command]
+pub async fn pick_song_folders(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Choose folders of songs to add to the Dell DJ")
+            .blocking_pick_folders()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|p| p.into_path().ok())
+            .map(|p| p.display().to_string())
+            .collect()
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))
+}
+
+/// The songs in the files and folders given, with their tags
+#[tauri::command]
+pub async fn scan_songs(paths: Vec<String>) -> Result<ScanResult, String> {
+    tokio::task::spawn_blocking(move || upload::scan(&paths))
+        .await
+        .map_err(|e| format!("Task join error: {}", e))
+}
+
+#[tauri::command]
+pub async fn start_upload(paths: Vec<String>) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || upload::start(paths))
+        .await
+        .map_err(|e| format!("Task join error: {}", e))?
+}
+
+#[tauri::command]
+pub fn get_upload_status() -> UploadStatus {
+    upload::status()
+}
+
+/// The songs the last run added, as the player lists them
+#[tauri::command]
+pub fn get_uploaded_tracks() -> Vec<Track> {
+    upload::added_tracks()
+}
+
+/// Stop after the song being sent (stopping mid-transfer can leave the player stuck)
+#[tauri::command]
+pub fn cancel_upload() {
+    upload::cancel();
 }

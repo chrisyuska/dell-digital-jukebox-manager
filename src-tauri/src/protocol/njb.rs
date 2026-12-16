@@ -600,13 +600,18 @@ impl Device {
         Ok(())
     }
 
-    /// Send a file to the player, returning its new track ID.
+    /// Send a file to the player, returning its new track ID. `on_progress(sent, total)` is
+    /// called as the file goes.
     ///
     /// libnjb opens `path` itself with the C runtime's `open()`, which on Windows only accepts
-    /// paths in the system code page.
-    pub fn send_track(&mut self, path: &str, tags: &NewTrack) -> Result<u32, String> {
+    /// paths in the system code page (see `upload::libnjb_path`).
+    pub fn send_track(
+        &mut self,
+        path: &CStr,
+        tags: &NewTrack,
+        mut on_progress: impl FnMut(u64, u64),
+    ) -> Result<u32, String> {
         let api = self.api;
-        let path_c = cstring(path)?;
         let strings = [
             ("TITLE", tags.title),
             ("ALBUM", tags.album),
@@ -622,6 +627,13 @@ impl Device {
             .map(|(label, value)| (CString::new(label).unwrap(), value));
         let size_label = CString::new("FILE SIZE").unwrap();
 
+        let mut on_chunk = |sent: u64, total: u64, _: &[u8]| {
+            on_progress(sent, total);
+            true
+        };
+        let mut callback: &mut dyn FnMut(u64, u64, &[u8]) -> bool = &mut on_chunk;
+        let data = &mut callback as *mut &mut dyn FnMut(u64, u64, &[u8]) -> bool as *mut c_void;
+
         let mut track_id: u32 = 0;
         let rc = unsafe {
             let song = (api.songid_new)();
@@ -636,7 +648,7 @@ impl Device {
             for (label, value) in &numbers16 {
                 (api.songid_addframe)(song, (api.frame_new_uint16)(label.as_ptr(), *value));
             }
-            let rc = (api.send_track)(self.njb(), path_c.as_ptr(), song, None, std::ptr::null_mut(), &mut track_id);
+            let rc = (api.send_track)(self.njb(), path.as_ptr(), song, Some(xfer_trampoline), data, &mut track_id);
             (api.songid_destroy)(song);
             rc
         };

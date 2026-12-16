@@ -21,7 +21,10 @@ import {
   sortTracksForListing,
   visibleWindow,
   formatTimeLeft,
+  markDuplicateSongs,
   type BackupStatus,
+  type FoundSong,
+  type UploadStatus,
   type LibraryGroupKey,
   type Track,
   type Playlist,
@@ -104,11 +107,17 @@ async function init() {
   refreshTracks();
   refreshPlaylists();
 
-  // A copy to the computer keeps running if the page reloads: pick its progress back up
+  // A copy to the computer, or songs being added, keep going if the page reloads: pick their progress back up
   bridge.getBackupStatus().then(status => {
     if (status?.running) {
       backupStatus = status;
       startBackupPolling();
+    }
+  }).catch(() => {});
+  bridge.getUploadStatus().then(status => {
+    if (status?.running) {
+      uploadStatus = status;
+      startUploadPolling();
     }
   }).catch(() => {});
 }
@@ -173,6 +182,19 @@ function updateDeviceActivity() {
       parts.push(formatTimeLeft((b.bytes_total - b.bytes_done) / rate));
     }
     detail = parts.join(' · ');
+  } else if (uploadStatus?.running) {
+    const u = uploadStatus;
+    const where = u.simulated ? 'the simulated player' : 'your Dell DJ';
+    title = u.cancel_requested
+      ? 'Stopping after this song…'
+      : `Adding songs to ${where}… ${Math.min(u.done + 1, u.total).toLocaleString()} of ${u.total.toLocaleString()}`;
+    const parts: string[] = [];
+    if (u.current) parts.push(`${u.current} (${u.current_percent}%)`);
+    if (u.send_secs > 5 && u.bytes_sent > 0) {
+      const rate = u.bytes_sent / u.send_secs;
+      parts.push(formatTimeLeft((u.bytes_total - u.bytes_done) / rate));
+    }
+    detail = parts.join(' · ');
   } else if (tracksLoading) {
     title = 'Reading your music library…';
     detail = 'Large libraries can take a minute or two.';
@@ -181,19 +203,23 @@ function updateDeviceActivity() {
     detail = 'Almost done.';
   }
   const busy = title !== '';
-  const copying = !!backupStatus?.running && !deviceInfoLoading && !audioLoading;
+  // A long transfer (copy to the computer, or songs being added): progress bar and Stop button
+  const transfer = backupStatus?.running ? backupStatus : uploadStatus?.running ? uploadStatus : null;
+  const copying = !!transfer && !deviceInfoLoading && !audioLoading;
 
   const banner = document.getElementById('device-activity');
   if (banner) banner.hidden = !busy;
   const progress = document.getElementById('device-activity-progress');
   if (progress) progress.hidden = !copying;
   const fill = document.getElementById('device-activity-progress-fill');
-  if (fill && copying && backupStatus) {
-    const pct = backupStatus.bytes_total > 0 ? (backupStatus.bytes_done / backupStatus.bytes_total) * 100 : 0;
+  if (fill && copying && transfer) {
+    // Within the song being sent too, so a few big files still show movement
+    const current = transfer === uploadStatus ? transfer.current_bytes * (transfer.current_percent / 100) : 0;
+    const pct = transfer.bytes_total > 0 ? ((transfer.bytes_done + current) / transfer.bytes_total) * 100 : 0;
     fill.style.width = `${Math.min(100, pct)}%`;
   }
   const stopBtn = document.getElementById('device-activity-stop');
-  if (stopBtn) stopBtn.hidden = !copying || !!backupStatus?.cancel_requested;
+  if (stopBtn) stopBtn.hidden = !copying || !!transfer?.cancel_requested;
   const titleEl = document.getElementById('device-activity-title');
   if (titleEl && busy) titleEl.textContent = title;
   const detailEl = document.getElementById('device-activity-detail');
@@ -203,7 +229,8 @@ function updateDeviceActivity() {
   dot?.classList.toggle('busy', busy);
   const connText = document.getElementById('conn-text');
   if (connText) {
-    connText.textContent = busy ? 'Reading from Dell DJ…' : currentStatus?.connection_mode ?? 'Checking device...';
+    const sending = transfer === uploadStatus && !!transfer && !transfer.simulated;
+    connText.textContent = sending ? 'Sending to Dell DJ…' : busy ? 'Reading from Dell DJ…' : currentStatus?.connection_mode ?? 'Checking device...';
   }
 
   if (busy && activityStartedAt === null) {
@@ -1362,8 +1389,13 @@ function setupBackupDialog() {
   });
 
   document.getElementById('device-activity-stop')?.addEventListener('click', async () => {
-    await bridge.cancelBackup();
-    pollBackup();
+    if (uploadStatus?.running) {
+      await bridge.cancelUpload();
+      pollUpload();
+    } else {
+      await bridge.cancelBackup();
+      pollBackup();
+    }
   });
 }
 
@@ -1421,6 +1453,255 @@ async function showBackupSummary(b: BackupStatus) {
   if (open) {
     bridge.openFolder(b.dest).catch(err => showToast(`Couldn't open the folder: ${err}`, 'error'));
   }
+}
+
+// ---------- Add songs from the computer to the player ----------
+let uploadStatus: UploadStatus | null = null;
+let uploadPollTimer: ReturnType<typeof setInterval> | null = null;
+/** Songs picked so far in the Add Songs dialog, and what was left out */
+let pickedSongs: FoundSong[] = [];
+let pickedLeftOut = { otherAudio: 0, otherKinds: [] as string[], tooBig: 0 };
+let scanningSongs = false;
+
+/** Songs listed in the dialog; more are summed up in one line */
+const ADD_SONGS_LIST_MAX = 200;
+
+/** The picked songs that will be sent, after skipping ones the player has (if that's ticked) */
+function songsToAdd(): FoundSong[] {
+  const skip = (document.getElementById('add-songs-skip-dupes') as HTMLInputElement | null)?.checked ?? true;
+  return markDuplicateSongs(pickedSongs, currentTracks)
+    .filter(p => !(skip && p.duplicate))
+    .map(p => p.song);
+}
+
+function openAddSongsDialog() {
+  if (uploadStatus?.running) {
+    showToast('Songs are already being added; their progress is shown at the top.', 'info');
+    return;
+  }
+  if (backupStatus?.running) {
+    showToast('Wait for the copy to the computer to finish first.', 'info');
+    return;
+  }
+  if (currentStatus?.tools_missing) {
+    showToast("Can't reach the player: see the USB Setup Guide.", 'error');
+    return;
+  }
+  if (tracksLoading) {
+    showToast("Wait for the player's songs to finish loading first.", 'info');
+    return;
+  }
+  pickedSongs = [];
+  pickedLeftOut = { otherAudio: 0, otherKinds: [], tooBig: 0 };
+  const title = document.getElementById('add-songs-title');
+  if (title) title.textContent = isHardwareActive() ? 'Add songs to your Dell DJ' : 'Add songs to the simulated Dell DJ';
+  renderAddSongs();
+  const modal = document.getElementById('add-songs-modal');
+  if (modal) modal.style.display = 'flex';
+  document.getElementById('add-songs-files')?.focus();
+}
+
+function closeAddSongsDialog() {
+  const modal = document.getElementById('add-songs-modal');
+  if (modal) modal.style.display = 'none';
+}
+
+/** Look for songs in what was just picked and add them to the dialog's list */
+async function addPickedPaths(paths: string[]) {
+  if (paths.length === 0) return;
+  scanningSongs = true;
+  renderAddSongs();
+  try {
+    const result = await bridge.scanSongs(paths);
+    const known = new Set(pickedSongs.map(s => s.path));
+    pickedSongs.push(...result.songs.filter(s => !known.has(s.path)));
+    pickedLeftOut.otherAudio += result.other_audio;
+    pickedLeftOut.tooBig += result.too_big;
+    for (const kind of result.other_kinds) {
+      if (!pickedLeftOut.otherKinds.includes(kind)) pickedLeftOut.otherKinds.push(kind);
+    }
+  } catch (err) {
+    showToast(`Couldn't look for songs: ${err}`, 'error', 8000);
+  } finally {
+    scanningSongs = false;
+    renderAddSongs();
+  }
+}
+
+function renderAddSongs() {
+  const count = document.getElementById('add-songs-count');
+  const clear = document.getElementById('add-songs-clear');
+  const list = document.getElementById('add-songs-list');
+  const notes = document.getElementById('add-songs-notes');
+  const start = document.getElementById('add-songs-start') as HTMLButtonElement | null;
+  const skip = (document.getElementById('add-songs-skip-dupes') as HTMLInputElement | null)?.checked ?? true;
+  if (!count || !clear || !list || !notes || !start) return;
+
+  const marked = markDuplicateSongs(pickedSongs, currentTracks);
+  const toAdd = songsToAdd();
+  const bytes = toAdd.reduce((sum, s) => sum + s.size, 0);
+  const duplicates = marked.filter(m => m.duplicate).length;
+
+  if (scanningSongs) {
+    count.textContent = 'Looking for songs…';
+  } else if (pickedSongs.length === 0) {
+    count.textContent = pickedLeftOut.otherAudio > 0 ? 'No songs the Dell DJ can play were found' : 'No songs chosen yet';
+  } else {
+    count.textContent = `${plural(toAdd.length, 'song')} to add, ${formatBytes(bytes)}`;
+  }
+  clear.hidden = pickedSongs.length === 0 || scanningSongs;
+
+  list.hidden = pickedSongs.length === 0;
+  const shown = marked.slice(0, ADD_SONGS_LIST_MAX);
+  list.innerHTML = shown.map(({ song, duplicate }) => {
+    const tag = duplicate ? (skip ? 'already on the player, skipped' : 'already on the player') : formatBytes(song.size);
+    return `<li class="${duplicate && skip ? 'skipped' : ''}" title="${escapeHtml(song.path)}">
+      <span>${escapeHtml(song.artist)} – ${escapeHtml(song.title)}</span>
+      <span class="add-songs-tag">${escapeHtml(tag)}</span>
+    </li>`;
+  }).join('') + (marked.length > shown.length
+    ? `<li><span class="add-songs-tag">…and ${(marked.length - shown.length).toLocaleString()} more</span></li>`
+    : '');
+
+  const lines: string[] = [];
+  if (duplicates > 0) {
+    lines.push(`${plural(duplicates, 'song')} ${duplicates === 1 ? 'is' : 'are'} already on the player${skip ? ' and will be skipped' : ''}.`);
+  }
+  if (pickedLeftOut.otherAudio > 0) {
+    const kinds = pickedLeftOut.otherKinds.join(', ');
+    lines.push(`${plural(pickedLeftOut.otherAudio, 'file')} left out: the Dell DJ can't play ${kinds} files.`);
+  }
+  if (pickedLeftOut.tooBig > 0) {
+    lines.push(`${plural(pickedLeftOut.tooBig, 'file')} left out: bigger than the player takes (4 GB).`);
+  }
+  const freeMb = currentStatus?.total_space_mb ? currentStatus.free_space_mb : null;
+  const tooFull = freeMb !== null && bytes / (1024 * 1024) >= freeMb;
+  if (tooFull) {
+    lines.push(`<span class="add-songs-warning">That's more than the ${freeMb!.toLocaleString()} MB free on the player.</span>`);
+  }
+  notes.hidden = lines.length === 0;
+  notes.innerHTML = lines.map(l => (l.startsWith('<span') ? l : escapeHtml(l))).join('<br />');
+
+  start.disabled = scanningSongs || toAdd.length === 0 || tooFull;
+  start.textContent = toAdd.length > 0 ? `Add ${plural(toAdd.length, 'song')}` : 'Add songs';
+}
+
+async function startUpload(paths: string[]) {
+  try {
+    await bridge.startUpload(paths);
+    startUploadPolling();
+    return true;
+  } catch (err) {
+    showToast(`${err}`, 'error', 8000);
+    return false;
+  }
+}
+
+function setupAddSongsDialog() {
+  document.getElementById('btn-add-songs')?.addEventListener('click', () => openAddSongsDialog());
+  document.getElementById('add-songs-close')?.addEventListener('click', closeAddSongsDialog);
+  document.getElementById('add-songs-cancel')?.addEventListener('click', closeAddSongsDialog);
+  document.getElementById('add-songs-modal')?.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeAddSongsDialog();
+  });
+  document.getElementById('add-songs-skip-dupes')?.addEventListener('change', renderAddSongs);
+  document.getElementById('add-songs-clear')?.addEventListener('click', () => {
+    pickedSongs = [];
+    pickedLeftOut = { otherAudio: 0, otherKinds: [], tooBig: 0 };
+    renderAddSongs();
+  });
+
+  const pick = (picker: () => Promise<string[]>) => async () => {
+    if (scanningSongs) return;
+    try {
+      await addPickedPaths(await picker());
+    } catch (err) {
+      showToast(`Couldn't open the file picker: ${err}`, 'error');
+    }
+  };
+  document.getElementById('add-songs-files')?.addEventListener('click', pick(() => bridge.pickSongFiles()));
+  document.getElementById('add-songs-folders')?.addEventListener('click', pick(() => bridge.pickSongFolders()));
+
+  document.getElementById('add-songs-start')?.addEventListener('click', async () => {
+    const paths = songsToAdd().map(s => s.path);
+    if (paths.length === 0) return;
+    if (await startUpload(paths)) closeAddSongsDialog();
+  });
+}
+
+function startUploadPolling() {
+  if (uploadPollTimer) return;
+  pollUpload();
+  uploadPollTimer = setInterval(pollUpload, 1000);
+}
+
+async function pollUpload() {
+  let status: UploadStatus | null = null;
+  try {
+    status = await bridge.getUploadStatus();
+  } catch {
+    return;
+  }
+  if (!status) return;
+  uploadStatus = status;
+  updateDeviceActivity();
+  if (!status.running && uploadPollTimer) {
+    clearInterval(uploadPollTimer);
+    uploadPollTimer = null;
+    await finishUpload(status);
+  }
+}
+
+/** Show the new songs in the list, then say how it went */
+async function finishUpload(u: UploadStatus) {
+  uploadStatus = null;
+  updateDeviceActivity();
+
+  if (u.sent > 0) {
+    if (isHardwareActive() && !u.simulated) {
+      // Add them locally rather than re-reading the whole library from the player
+      try {
+        const added = await bridge.getUploadedTracks();
+        const known = new Set(currentTracks.map(t => t.id));
+        currentTracks = [...currentTracks, ...added.filter(t => !known.has(t.id))];
+        renderTracksTable();
+        renderLibraryBrowser();
+        setCountLoading('tab-tracks-count', false, currentTracks.length);
+        updateStorageBar();
+      } catch {
+        await refreshTracks();
+      }
+    } else {
+      await refreshTracks();
+    }
+    await refreshDeviceStatus();
+  }
+
+  const where = u.simulated ? 'the simulated player' : 'your Dell DJ';
+  if (u.failed.length === 0 && !u.cancelled && !u.stopped_reason) {
+    showToast(`Added ${plural(u.sent, 'song')} to ${where}.`, 'success', 4000);
+    return;
+  }
+
+  const lines: string[] = [];
+  lines.push(u.sent > 0 ? `Added ${plural(u.sent, 'song')} to ${where}.` : 'No songs were added.');
+  if (u.failed.length > 0) {
+    lines.push('', `${plural(u.failed.length, 'song')} couldn't be added:`);
+    u.failed.slice(0, 5).forEach(f => lines.push(`• ${f.title}: ${f.error}`));
+    if (u.failed.length > 5) lines.push(`…and ${u.failed.length - 5} more (see Logs).`);
+  }
+  if (u.stopped_reason) lines.push('', u.stopped_reason);
+
+  const title = u.stopped_reason ? 'Adding songs interrupted' : u.cancelled ? 'Stopped adding songs' : 'Some songs weren\'t added';
+  const retryLabel = u.cancelled && u.failed.length === 0 ? 'Add the rest' : 'Try again';
+  const retry = u.retry_paths.length > 0 && await confirmDialog({
+    title,
+    message: lines.join('\n'),
+    confirmLabel: `${retryLabel} (${u.retry_paths.length.toLocaleString()})`,
+    confirmClass: 'btn-primary',
+    cancelLabel: 'Close',
+  });
+  if (retry) await startUpload(u.retry_paths);
 }
 
 /**
@@ -1636,6 +1917,7 @@ function setupEventListeners() {
 
   setupLibraryBrowser();
   setupBackupDialog();
+  setupAddSongsDialog();
 
   // Hardware Physical Buttons
   document.getElementById('hw-btn-play')?.addEventListener('click', async () => {

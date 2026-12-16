@@ -1,5 +1,5 @@
 // Dell Digital Jukebox Manager - calls into the Rust side of the desktop app (Tauri)
-import type { BackupStatus, DebugInfo, DeviceStatus, DriverStatus, LcdDisplayState, Playlist, Track } from './utils';
+import type { BackupStatus, DebugInfo, DeviceStatus, DriverStatus, LcdDisplayState, Playlist, ScanResult, Track, UploadStatus } from './utils';
 
 type Invoke = (command: string, args?: Record<string, unknown>) => Promise<any>;
 
@@ -121,5 +121,39 @@ export class BackendBridge {
 
   openFolder(path: string): Promise<void> {
     return this.call('open_folder', { path });
+  }
+
+  // ---------- Adding songs from the computer to the player ----------
+
+  /** Opens the system file picker for songs; resolves to the files chosen (empty if cancelled) */
+  pickSongFiles(): Promise<string[]> {
+    return this.call('pick_song_files');
+  }
+
+  /** Opens the system folder picker; resolves to the folders chosen (empty if cancelled) */
+  pickSongFolders(): Promise<string[]> {
+    return this.call('pick_song_folders');
+  }
+
+  /** The songs in the given files and folders (folders include their subfolders) */
+  scanSongs(paths: string[]): Promise<ScanResult> {
+    return this.call('scan_songs', { paths });
+  }
+
+  startUpload(paths: string[]): Promise<void> {
+    return this.call('start_upload', { paths });
+  }
+
+  getUploadStatus(): Promise<UploadStatus> {
+    return this.call('get_upload_status');
+  }
+
+  /** The songs the last run added, as the player lists them */
+  getUploadedTracks(): Promise<Track[]> {
+    return this.call('get_uploaded_tracks');
+  }
+
+  cancelUpload(): Promise<void> {
+    return this.call('cancel_upload');
   }
 }

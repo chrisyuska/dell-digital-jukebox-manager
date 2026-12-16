@@ -194,6 +194,13 @@ impl Default for SimulatedDj {
 pub static SIMULATOR: once_cell::sync::Lazy<Mutex<SimulatedDj>> =
     once_cell::sync::Lazy::new(|| Mutex::new(SimulatedDj::new()));
 
+/// Tests that read or change the shared simulator take this, so they can run in parallel with the rest
+#[cfg(test)]
+pub fn sim_lock() -> std::sync::MutexGuard<'static, ()> {
+    static SIM_LOCK: Mutex<()> = Mutex::new(());
+    SIM_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

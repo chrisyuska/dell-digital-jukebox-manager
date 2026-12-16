@@ -269,6 +269,9 @@ pub fn start(
     if to_copy.is_empty() {
         return Err("There are no songs to copy.".to_string());
     }
+    if crate::protocol::upload::is_running() {
+        return Err("Wait for the songs being added to the player to finish first.".to_string());
+    }
     std::fs::create_dir_all(&dest).map_err(|e| format!("Couldn't create {}: {}", dest.display(), e))?;
 
     {

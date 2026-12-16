@@ -44,6 +44,13 @@ test('every bridge method calls its Rust command with the argument names the com
   await bridge.startBackup([1, 2], '/music/backup', true);
   await bridge.openFolder('/music/backup');
   await bridge.pickFolder('/music');
+  await bridge.scanSongs(['/music/a.mp3', '/music/Album']);
+  await bridge.startUpload(['/music/a.mp3']);
+  await bridge.pickSongFiles();
+  await bridge.pickSongFolders();
+  await bridge.getUploadStatus();
+  await bridge.getUploadedTracks();
+  await bridge.cancelUpload();
 
   const sent = name => calls.filter(c => c.cmd === name).map(c => c.args);
   assert.deepEqual(sent('delete_track_file'), [{ trackId: 10 }]);
@@ -55,6 +62,11 @@ test('every bridge method calls its Rust command with the argument names the com
   assert.deepEqual(sent('start_backup'), [{ trackIds: [1, 2], dest: '/music/backup', exportPlaylists: true }]);
   assert.deepEqual(sent('open_folder'), [{ path: '/music/backup' }]);
   assert.deepEqual(sent('pick_folder'), [{ start: null }, { start: '/music' }]);
+  assert.deepEqual(sent('scan_songs'), [{ paths: ['/music/a.mp3', '/music/Album'] }]);
+  assert.deepEqual(sent('start_upload'), [{ paths: ['/music/a.mp3'] }]);
+  for (const cmd of ['pick_song_files', 'pick_song_folders', 'get_upload_status', 'get_uploaded_tracks', 'cancel_upload']) {
+    assert.deepEqual(sent(cmd), [{}], cmd);
+  }
 });
 
 test('the remaining commands are wired to the right names', async () => {
