@@ -40,6 +40,10 @@ pub struct DeviceStatus {
     /// True while device info (owner, firmware, storage) is still being read from connected hardware
     #[serde(default)]
     pub device_info_loading: bool,
+    /// What the device reports about outside power (USB or AC adapter): Some(true) when on it,
+    /// Some(false) when on battery, None when not read (simulator, or handshake failed)
+    #[serde(default)]
+    pub external_power: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,6 +143,7 @@ mod tests {
             is_simulated: true,
             connection_mode: "Simulated Device".to_string(),
             device_info_loading: false,
+            external_power: None,
         };
 
         let json = serde_json::to_string(&status).expect("failed to serialize DeviceStatus");

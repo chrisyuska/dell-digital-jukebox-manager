@@ -3,11 +3,45 @@ pub mod models;
 pub mod protocol;
 
 use commands::*;
+use tauri::Manager;
+
+/// Preferred window size (logical pixels); the main view needs ~1300px wide to fit the
+/// hardware panel beside the track table without horizontal scrolling.
+const PREFERRED_WIDTH: f64 = 1440.0;
+const PREFERRED_HEIGHT: f64 = 940.0;
+
+/// Grow the window toward the preferred size, capped to the monitor's usable area,
+/// then show it (it starts hidden so it doesn't flash at the small default size).
+fn size_main_window(window: &tauri::WebviewWindow) {
+    if let Ok(Some(monitor)) = window.current_monitor() {
+        let scale = monitor.scale_factor();
+        let work = monitor.work_area().size;
+        let avail_w = work.width as f64 / scale;
+        let avail_h = work.height as f64 / scale;
+        let width = PREFERRED_WIDTH.min(avail_w * 0.92);
+        let height = PREFERRED_HEIGHT.min(avail_h * 0.90);
+        // Never shrink below the configured default
+        if let Ok(current) = window.inner_size() {
+            let cur_w = current.width as f64 / scale;
+            let cur_h = current.height as f64 / scale;
+            let _ = window.set_size(tauri::LogicalSize::new(width.max(cur_w), height.max(cur_h)));
+            let _ = window.center();
+        }
+    }
+    let _ = window.show();
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            // Every window starts hidden ("visible": false), so each must be shown here
+            for window in app.webview_windows().values() {
+                size_main_window(window);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_device_status,
             get_tracks,

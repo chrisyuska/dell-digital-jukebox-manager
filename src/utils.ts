@@ -30,6 +30,8 @@ export interface DeviceStatus {
   is_charging: boolean;
   /** True while owner/firmware/storage are still being read from connected hardware */
   device_info_loading?: boolean;
+  /** Device-reported outside power (USB or AC adapter); null/undefined when not read */
+  external_power?: boolean | null;
   total_space_mb: number;
   free_space_mb: number;
   tracks_count: number;

@@ -85,7 +85,7 @@ let deviceInfoLoading = false;
 
 function setDeviceInfoLoading(loading: boolean) {
   deviceInfoLoading = loading;
-  for (const id of ['input-owner-name', 'val-firmware']) {
+  for (const id of ['input-owner-name', 'val-firmware', 'val-power']) {
     document.getElementById(id)?.classList.toggle('is-loading', loading);
   }
   (document.getElementById('btn-save-owner') as HTMLButtonElement | null)?.toggleAttribute('disabled', loading);
@@ -99,6 +99,60 @@ function updateStorageLoading() {
     document.getElementById(id)?.classList.toggle('is-loading', loading);
   }
   document.querySelector('.progress-bar-storage')?.classList.toggle('is-loading', loading);
+  updateDeviceActivity();
+}
+
+// Banner + header pill telling the user we're talking to the device, with elapsed time
+let activityStartedAt: number | null = null;
+let activityTimer: ReturnType<typeof setInterval> | null = null;
+
+function updateActivityElapsed() {
+  const el = document.getElementById('device-activity-elapsed');
+  if (!el || activityStartedAt === null) return;
+  const secs = Math.floor((Date.now() - activityStartedAt) / 1000);
+  el.textContent = secs >= 3 ? formatDuration(secs) : '';
+}
+
+function updateDeviceActivity() {
+  let title = '';
+  let detail = '';
+  if (deviceInfoLoading) {
+    title = 'Connecting to your Dell DJ…';
+    detail = 'Reading the owner name, firmware and storage.';
+  } else if (tracksLoading) {
+    title = 'Reading your music library…';
+    detail = 'Large libraries can take a minute or two. The player shows "Docked" while it\'s being read.';
+  } else if (playlistsLoading) {
+    title = 'Reading playlists…';
+    detail = 'Almost done.';
+  }
+  const busy = title !== '';
+
+  const banner = document.getElementById('device-activity');
+  if (banner) banner.hidden = !busy;
+  const titleEl = document.getElementById('device-activity-title');
+  if (titleEl && busy) titleEl.textContent = title;
+  const detailEl = document.getElementById('device-activity-detail');
+  if (detailEl && busy) detailEl.textContent = detail;
+
+  const dot = document.querySelector('#conn-pill .pill-dot');
+  dot?.classList.toggle('busy', busy);
+  const connText = document.getElementById('conn-text');
+  if (connText) {
+    connText.textContent = busy ? 'Reading from Dell DJ…' : currentStatus?.connection_mode ?? 'Checking device...';
+  }
+
+  if (busy && activityStartedAt === null) {
+    activityStartedAt = Date.now();
+    updateActivityElapsed();
+    activityTimer = setInterval(updateActivityElapsed, 1000);
+  } else if (!busy && activityStartedAt !== null) {
+    activityStartedAt = null;
+    if (activityTimer) clearInterval(activityTimer);
+    activityTimer = null;
+    const el = document.getElementById('device-activity-elapsed');
+    if (el) el.textContent = '';
+  }
 }
 
 function setCountLoading(id: string, loading: boolean, count: number) {
@@ -226,6 +280,7 @@ function refreshPlaylists(): Promise<void> {
       playlistsLoading = true;
       renderPlaylistsGrid(currentPlaylists);
       setCountLoading('tab-playlists-count', true, 0);
+      updateDeviceActivity();
     }
     try {
       currentPlaylists = await bridge.getPlaylists();
@@ -235,6 +290,7 @@ function refreshPlaylists(): Promise<void> {
       playlistsLoading = false;
       renderPlaylistsGrid(currentPlaylists);
       setCountLoading('tab-playlists-count', false, currentPlaylists.length);
+      updateDeviceActivity();
     }
   })().finally(() => {
     playlistsRefresh = null;
@@ -274,6 +330,16 @@ function updateStatusUI(status: DeviceStatus) {
   if (firmwareEl) {
     firmwareEl.textContent = status.firmware_version;
   }
+  const powerEl = document.getElementById('val-power');
+  if (powerEl) {
+    if (status.is_simulated || status.external_power == null) {
+      powerEl.textContent = '–';
+    } else if (status.external_power) {
+      powerEl.textContent = status.is_charging ? 'External power · charging' : 'External power · not charging';
+    } else {
+      powerEl.textContent = 'Battery';
+    }
+  }
 
   const badgeEl = document.querySelector('.gen-badge');
   if (badgeEl && !status.is_simulated) {
@@ -309,7 +375,11 @@ function renderTracksTable(tracks: Track[]) {
 
   if (tracksLoading) {
     const widths = [['70%', '55%', '60%'], ['50%', '40%', '45%'], ['80%', '60%', '50%'], ['60%', '45%', '70%']];
-    tbody.innerHTML = Array.from({ length: 8 }, (_, i) => {
+    const message = `
+      <tr class="loading-message-row">
+        <td colspan="8"><span class="activity-spinner small" aria-hidden="true"></span>Reading tracks from your Dell DJ…</td>
+      </tr>`;
+    tbody.innerHTML = message + Array.from({ length: 8 }, (_, i) => {
       const [title, artist, album] = widths[i % widths.length];
       return `
       <tr class="skeleton-row" aria-hidden="true">
@@ -337,9 +407,9 @@ function renderTracksTable(tracks: Track[]) {
   tbody.innerHTML = filtered.map((t, idx) => `
     <tr data-track-id="${t.id}">
       <td class="col-num">${t.track_nr || idx + 1}</td>
-      <td class="col-title">${escapeHtml(t.title)}</td>
-      <td class="col-artist">${escapeHtml(t.artist)}</td>
-      <td class="col-album">${escapeHtml(t.album)}</td>
+      <td class="col-title" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</td>
+      <td class="col-artist" title="${escapeHtml(t.artist)}">${escapeHtml(t.artist)}</td>
+      <td class="col-album" title="${escapeHtml(t.album)}">${escapeHtml(t.album)}</td>
       <td class="col-year">${t.year || '-'}</td>
       <td class="col-len">${formatDuration(t.length_sec)}</td>
       <td class="col-bitrate">${t.bitrate_kbps} kbps</td>

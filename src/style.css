@@ -1156,7 +1156,9 @@ body {
 
 /* TRACKS TABLE */
 .table-wrapper {
+  container-type: inline-size;
   overflow-y: auto;
+  overflow-x: hidden;
   border: 1px solid var(--border-color);
   border-radius: 8px;
   /* Dynamically adjust max-height so it shrinks on smaller screens and doesn't force window scroll */
@@ -1168,6 +1170,17 @@ body {
   border-collapse: collapse;
   font-size: 13px;
   text-align: left;
+  /* Fixed layout: the text columns share what's left and truncate, instead of the
+     table growing wider than its card and scrolling sideways */
+  table-layout: fixed;
+}
+
+.tracks-table td.col-title,
+.tracks-table td.col-artist,
+.tracks-table td.col-album {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tracks-table th {
@@ -1696,6 +1709,101 @@ span.is-loading {
 @media (prefers-reduced-motion: reduce) {
   .skeleton,
   .is-loading {
+    animation: none;
+  }
+}
+
+/* Narrow track table: drop the least useful columns rather than scroll sideways */
+@container (max-width: 700px) {
+  .tracks-table .col-year,
+  .tracks-table .col-bitrate {
+    display: none;
+  }
+}
+
+/* Device activity banner: shown while reading from the Dell DJ over USB */
+.device-activity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 10px;
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.device-activity[hidden] {
+  display: none;
+}
+
+.activity-spinner {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border: 2.5px solid rgba(56, 189, 248, 0.25);
+  border-top-color: var(--accent-cyan);
+  border-radius: 50%;
+  animation: activity-spin 0.8s linear infinite;
+}
+
+.activity-spinner.small {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 8px;
+}
+
+.activity-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.activity-text strong {
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.activity-text span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.activity-elapsed {
+  font-family: monospace;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.tracks-table tr.loading-message-row td {
+  text-align: center;
+  color: var(--text-secondary);
+  padding: 14px;
+}
+
+.pill-dot.busy {
+  background-color: var(--accent-cyan);
+  box-shadow: 0 0 6px var(--accent-cyan);
+  animation: pill-pulse 1s ease-in-out infinite;
+}
+
+@keyframes activity-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes pill-pulse {
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-spinner {
+    animation-duration: 2.4s;
+  }
+  .pill-dot.busy {
     animation: none;
   }
 }

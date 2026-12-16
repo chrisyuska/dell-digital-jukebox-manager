@@ -64,6 +64,7 @@ struct HardwareCache {
     free_space_mb: Option<u64>,
     battery_percent: Option<u8>,
     is_charging: Option<bool>,
+    external_power: Option<bool>,
     /// Device info (handshake/owner/usage) has been read since the device connected
     info_loaded: bool,
     last_info_attempt: Option<Instant>,
@@ -379,12 +380,18 @@ impl DjManager {
         let mut firmware = None;
         let mut battery = None;
         let mut charging = None;
+        let mut external_power = None;
         if let Some(hs_out) = Self::run_njb("njb-handshake", &[]) {
             let hs_str = String::from_utf8_lossy(&hs_out.stdout);
             // Power lines straight from the device, for diagnosing charging
             for line in hs_str.lines().map(str::trim) {
                 if line.contains("auxiliary power") || line.contains("auxilary power") || line.contains("charging") || line.starts_with("Battery level") {
                     log_debug(format!("njb-handshake: {}", line));
+                }
+                if line.contains("is on auxiliary power") {
+                    external_power = Some(true);
+                } else if line.contains("disconnected from auxiliary power") {
+                    external_power = Some(false);
                 }
             }
             let (prod, fw, bat, chg) = Self::parse_handshake_output(&hs_str);
@@ -427,6 +434,7 @@ impl DjManager {
         if firmware.is_some() { cache.firmware_version = firmware; }
         if battery.is_some() { cache.battery_percent = battery; }
         if charging.is_some() { cache.is_charging = charging; }
+        if external_power.is_some() { cache.external_power = external_power; }
         if owner.is_some() { cache.owner_name = owner; }
         if total_mb.is_some() { cache.total_space_mb = total_mb; }
         if free_mb.is_some() { cache.free_space_mb = free_mb; }
@@ -475,6 +483,7 @@ impl DjManager {
                 is_simulated: false,
                 connection_mode: "Hardware (USB PDE Protocol)".to_string(),
                 device_info_loading: false,
+                external_power: None,
             };
 
             // Device info (handshake/owner/usage) is read once per connection, on a background thread:
@@ -506,6 +515,7 @@ impl DjManager {
                 if let Some(fr) = cache.free_space_mb { status.free_space_mb = fr; }
                 if let Some(b) = cache.battery_percent { status.battery_percent = b; }
                 if let Some(c) = cache.is_charging { status.is_charging = c; }
+                status.external_power = cache.external_power;
                 if !cache.tracks.is_empty() { status.tracks_count = cache.tracks.len(); }
                 if !cache.playlists.is_empty() { status.playlists_count = cache.playlists.len(); }
             }

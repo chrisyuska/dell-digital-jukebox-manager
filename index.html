@@ -207,6 +207,10 @@
               <span class="info-val" id="val-firmware">v1.10.05</span>
             </div>
             <div class="info-row">
+              <span class="info-label">Power:</span>
+              <span class="info-val" id="val-power" title="As reported by the Dell DJ when it connected">–</span>
+            </div>
+            <div class="info-row">
               <span class="info-label">Protocol:</span>
               <span class="info-val" id="val-protocol">Creative PDE (0x413c:0x4500)</span>
             </div>
@@ -215,6 +219,16 @@
 
         <!-- RIGHT: Music & Storage Management -->
         <section class="manager-col">
+          <!-- Shown while data is being read from the connected Dell DJ -->
+          <div class="device-activity" id="device-activity" role="status" aria-live="polite" hidden>
+            <span class="activity-spinner" aria-hidden="true"></span>
+            <div class="activity-text">
+              <strong id="device-activity-title">Connecting to your Dell DJ…</strong>
+              <span id="device-activity-detail"></span>
+            </div>
+            <span class="activity-elapsed" id="device-activity-elapsed"></span>
+          </div>
+
           <!-- Storage Bar Card -->
           <div class="card storage-card">
             <div class="card-header">
