@@ -33,34 +33,48 @@ on:
       - 'v*'
 
 jobs:
+  setup-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        shell: bash
+        run: |
+          TARGET="${{ inputs.target_platform || 'all' }}"
+          echo "Selected target platform: $TARGET"
+
+          WIN_ENTRY='{"platform":"windows-2022","target":"windows","name":"windows-x64","args":"--bundles msi,nsis"}'
+          LINUX_ENTRY='{"platform":"ubuntu-22.04","target":"linux","name":"linux-x64","args":"--bundles deb,appimage"}'
+          MACOS_ENTRY='{"platform":"macos-latest","target":"macos","name":"macos-universal","args":"--target universal-apple-darwin --bundles dmg"}'
+
+          case "$TARGET" in
+            windows)
+              MATRIX_JSON="{\"include\":[$WIN_ENTRY]}"
+              ;;
+            linux)
+              MATRIX_JSON="{\"include\":[$LINUX_ENTRY]}"
+              ;;
+            macos)
+              MATRIX_JSON="{\"include\":[$MACOS_ENTRY]}"
+              ;;
+            *)
+              MATRIX_JSON="{\"include\":[$WIN_ENTRY,$LINUX_ENTRY,$MACOS_ENTRY]}"
+              ;;
+          esac
+
+          echo "matrix=$MATRIX_JSON" >> $GITHUB_OUTPUT
+
   release:
+    needs: setup-matrix
     permissions:
       contents: write
 
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          # Windows x64: Builds NSIS (.exe) and MSI (.msi) installers
-          - platform: 'windows-2022'
-            target: 'windows'
-            name: 'windows-x64'
-            args: '--bundles msi,nsis'
-
-          # Debian / Ubuntu Linux x64: Builds Debian (.deb) and AppImage (.AppImage)
-          - platform: 'ubuntu-22.04'
-            target: 'linux'
-            name: 'linux-x64'
-            args: '--bundles deb,appimage'
-
-          # macOS Universal: Builds DMG for both Apple Silicon (ARM64) and Intel (x86_64)
-          - platform: 'macos-latest'
-            target: 'macos'
-            name: 'macos-universal'
-            args: '--target universal-apple-darwin --bundles dmg'
+      matrix: ${{ fromJson(needs.setup-matrix.outputs.matrix) }}
 
     runs-on: ${{ matrix.platform }}
-    if: inputs.target_platform == null || inputs.target_platform == 'all' || inputs.target_platform == matrix.target
 
     steps:
       - name: Checkout repository
