@@ -60,6 +60,12 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
+      # The Windows bundle config lists wdi-simple.exe, which only release builds compile
+      - name: Placeholder for release-only files
+        if: startsWith(matrix.platform, 'windows')
+        shell: bash
+        run: touch drivers/wdi-simple.exe
+
       - name: Clippy
         working-directory: src-tauri
         run: cargo clippy --all-targets -- -D warnings

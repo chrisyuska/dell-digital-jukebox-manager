@@ -151,25 +151,16 @@ jobs:
             libfuse2 \
             libssl-dev
 
-      # Setup MSVC developer tools on Windows for compiling libwdi
-      - name: Setup MSVC developer environment
-        if: startsWith(matrix.platform, 'windows')
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      # wdi-simple.exe: installs the libusb-win32 driver the bundled libnjb tools need (pinned commit,
-      # checksum-verified downloads; see the script)
-      - name: Build libwdi (wdi-simple.exe)
-        if: startsWith(matrix.platform, 'windows')
-        shell: pwsh
-        run: '& .\drivers\build-libwdi.ps1'
-
-      # The njb-*.exe tools the app runs, plus libusb0.dll
-      - name: Build libnjb tools for Windows
+      # wdi-simple.exe installs the libusb-win32 driver; the njb-*.exe tools (plus libusb0.dll)
+      # talk to the player. Both scripts need the MSVC environment, loaded from Visual Studio.
+      - name: Build libwdi and libnjb tools
         if: startsWith(matrix.platform, 'windows')
         shell: pwsh
         run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module (Join-Path $vs "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+          & .\drivers\build-libwdi.ps1
           & .\drivers\build-libnjb.ps1
           Get-ChildItem src-tauri\binaries
 
