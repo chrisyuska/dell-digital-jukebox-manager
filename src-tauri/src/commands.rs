@@ -125,13 +125,13 @@ pub async fn get_debug_info() -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(|| {
         let logs = get_debug_logs();
         let device = DjManager::connected_device();
-        let has_njb = DjManager::has_system_libnjb();
+        let libnjb = DjManager::libnjb_available();
         serde_json::json!({
             "app_version": env!("CARGO_PKG_VERSION"),
             "os": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
             "hardware_connected": device.is_some(),
             "device": device.map(|d| format!("{} ({})", d.name, d.usb_id())),
-            "has_system_libnjb": has_njb,
+            "libnjb_loaded": libnjb,
             "logs": logs
         })
     })

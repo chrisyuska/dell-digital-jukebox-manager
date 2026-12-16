@@ -172,7 +172,7 @@ function updateDeviceActivity() {
     detail = parts.join(' · ');
   } else if (tracksLoading) {
     title = 'Reading your music library…';
-    detail = 'Large libraries can take a minute or two. The player shows "Docked" while it\'s being read.';
+    detail = 'Large libraries can take a minute or two.';
   } else if (playlistsLoading) {
     title = 'Reading playlists…';
     detail = 'Almost done.';
@@ -1650,13 +1650,13 @@ function setupEventListeners() {
         hwBadge.style.color = debugInfo.hardware_connected ? '#4ade80' : '#f87171';
       }
       if (njbBadge) {
-        njbBadge.textContent = debugInfo.has_system_libnjb ? 'libnjb-tools: INSTALLED' : 'libnjb-tools: MISSING';
-        njbBadge.style.color = debugInfo.has_system_libnjb ? '#4ade80' : '#f87171';
+        njbBadge.textContent = debugInfo.libnjb_loaded ? 'libnjb: LOADED' : 'libnjb: MISSING';
+        njbBadge.style.color = debugInfo.libnjb_loaded ? '#4ade80' : '#f87171';
       }
       if (logsPre) {
         // The header line makes a pasted bug report self-explanatory
         const header = `Dell Digital Jukebox Manager ${debugInfo.app_version} on ${debugInfo.os}; ` +
-          `player: ${debugInfo.device ?? 'none detected'}; libnjb tools: ${debugInfo.has_system_libnjb ? 'found' : 'missing'}`;
+          `player: ${debugInfo.device ?? 'none detected'}; libnjb: ${debugInfo.libnjb_loaded ? 'loaded' : 'missing'}`;
         const body = debugInfo.logs && debugInfo.logs.length > 0
           ? debugInfo.logs.join('\n')
           : 'No hardware logs recorded yet. Is the device plugged in?';
@@ -1718,8 +1718,8 @@ async function openSetupGuide() {
     try {
       const rules = (await bridge.getUdevRules()).trim();
       block.textContent = [
-        '# Debian / Ubuntu: the tools the app uses to talk to the player',
-        'sudo apt install libnjb-tools',
+        '# Debian / Ubuntu: the library the app uses to talk to the player',
+        'sudo apt install libnjb5',
         '',
         '# Let the logged-in user reach the player without sudo',
         '# (the .deb package of this app installs this rule for you)',

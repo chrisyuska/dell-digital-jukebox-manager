@@ -40,7 +40,7 @@ export interface DeviceStatus {
   connection_mode: string;
   /** USB vendor:product ID of the connected player, e.g. "041E:4111" (absent in the simulator) */
   usb_id?: string | null;
-  /** A player is connected but the libnjb command-line tools weren't found */
+  /** A player is connected but libnjb wasn't found */
   tools_missing?: boolean;
 }
 
@@ -50,7 +50,7 @@ export interface DebugInfo {
   os: string;
   hardware_connected: boolean;
   device: string | null;
-  has_system_libnjb: boolean;
+  libnjb_loaded: boolean;
   logs: string[];
 }
 

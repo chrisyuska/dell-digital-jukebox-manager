@@ -144,9 +144,9 @@ jobs:
             libfuse2 \
             libssl-dev
 
-      # wdi-simple.exe installs the libusb-win32 driver; the njb-*.exe tools (plus libusb0.dll)
-      # talk to the player. Both scripts need the MSVC environment, loaded from Visual Studio.
-      - name: Build libwdi and libnjb tools
+      # wdi-simple.exe installs the libusb-win32 driver; libnjb.dll (plus libusb0.dll) talks to
+      # the player. Both scripts need the MSVC environment, loaded from Visual Studio.
+      - name: Build libwdi and libnjb
         if: startsWith(matrix.platform, 'windows')
         shell: pwsh
         run: |
@@ -174,7 +174,7 @@ jobs:
 
             ### Downloads
             - **Windows**: the `-setup.exe` installer (recommended) or `.msi`. Includes libnjb and the USB driver installer.
-            - **Debian / Ubuntu**: `.deb` (installs the udev rule; also run `sudo apt install libnjb-tools`) or `.AppImage`
+            - **Debian / Ubuntu**: `.deb` (installs libnjb and the udev rule) or `.AppImage` (needs `sudo apt install libnjb5`)
 
             Not affiliated with Dell or Creative.
           releaseDraft: ${{ inputs.draft || false }}

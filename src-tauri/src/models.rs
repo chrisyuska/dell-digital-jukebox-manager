@@ -47,7 +47,7 @@ pub struct DeviceStatus {
     /// USB vendor:product ID of the connected player, e.g. "041E:4111" (None in the simulator)
     #[serde(default)]
     pub usb_id: Option<String>,
-    /// A player is connected but the libnjb command-line tools (njb-*) weren't found
+    /// A player is connected but libnjb couldn't be loaded
     #[serde(default)]
     pub tools_missing: bool,
 }

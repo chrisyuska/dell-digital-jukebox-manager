@@ -2,13 +2,13 @@
 ; Frees files the previous version may still have locked, so updates don't need a reboot
 
 !macro NSIS_HOOK_PREINSTALL
-  ; Close any running instances of the app or njb helper processes so files aren't locked during install/update
+  ; Close the app so its files aren't locked during install/update
   DetailPrint "Stopping existing Dell DJ processes..."
   ; The main binary is named after the Cargo package (dell-dj-manager.exe), not the productName.
-  ; Kill it first: it polls the device every 5s and keeps spawning njb-*.exe helpers that load binaries\libusb0.dll.
+  ; It loads binaries\libnjb.dll and binaries\libusb0.dll.
   ExecWait 'cmd.exe /c taskkill /F /T /IM "dell-dj-manager.exe" >nul 2>&1' $0
   ExecWait 'cmd.exe /c taskkill /F /T /IM "Dell Digital Jukebox Manager.exe" >nul 2>&1' $0
-  ; /IM does not reliably expand wildcards; the IMAGENAME filter does
+  ; Versions before 0.5 ran njb-*.exe helpers instead. /IM does not reliably expand wildcards; the IMAGENAME filter does
   ExecWait 'cmd.exe /c taskkill /F /FI "IMAGENAME eq njb-*" >nul 2>&1' $0
   ExecWait 'cmd.exe /c taskkill /F /IM "wdi-simple.exe" >nul 2>&1' $0
 
@@ -19,10 +19,11 @@
     Delete "$INSTDIR\_stale\*.*"
     RMDir "$INSTDIR\_stale"
 
-  ; An njb-*.exe helper stuck inside a USB driver call can't be killed until the device is unplugged,
-  ; and it keeps its own .exe and libusb0.dll locked. Windows won't overwrite or delete a file that's
-  ; loaded like that, but it will rename it. So delete each old helper file, and if that fails, move it
-  ; into _stale\ under a unique name so the new one can be written without a reboot.
+  ; A process stuck inside a USB driver call (the app, or an older version's njb-*.exe helper) can't
+  ; be killed until the device is unplugged, and it keeps its DLLs locked. Windows won't overwrite or
+  ; delete a file that's loaded like that, but it will rename it. So delete each old file in binaries\,
+  ; and if that fails, move it into _stale\ under a unique name so the new one can be written without
+  ; a reboot. (This also clears out the njb-*.exe files older versions installed.)
   ; Never Delete /REBOOTOK a path inside binaries\: that would delete the NEW file at the next reboot.
   StrCpy $2 0
   FindFirst $0 $1 "$INSTDIR\binaries\*.*"

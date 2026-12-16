@@ -1,6 +1,7 @@
 pub mod dell_dj;
 pub mod backup;
 pub mod driver_detector;
+pub mod njb;
 pub mod simulator;
 pub mod wma;
 

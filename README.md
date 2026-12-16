@@ -35,11 +35,11 @@ plug it back in.
 ### Debian and Ubuntu
 
 ```bash
-sudo apt install ./Dell.Digital.Jukebox.Manager_*_amd64.deb libnjb-tools
+sudo apt install ./Dell.Digital.Jukebox.Manager_*_amd64.deb
 ```
 
-The `.deb` package installs a udev rule that lets you use the player without `sudo`. With the
-AppImage, install `libnjb-tools` and copy the rule from the app's **USB Setup Guide** yourself.
+The `.deb` package installs libnjb and a udev rule that lets you use the player without `sudo`.
+With the AppImage, install `libnjb5` and copy the rule from the app's **USB Setup Guide** yourself.
 
 ## Development
 
@@ -53,15 +53,15 @@ npm test              # Rust and TypeScript tests
 npm run tauri build   # build installers for this platform
 ```
 
-On Windows, the app also needs libnjb's tools and `wdi-simple.exe`. Build them from an
+On Windows, the app also needs `libnjb.dll` and `wdi-simple.exe`. Build them from an
 "x64 Native Tools Command Prompt for VS":
 
 ```powershell
-pwsh -File drivers\build-libnjb.ps1   # njb-*.exe and libusb0.dll -> src-tauri\binaries
+pwsh -File drivers\build-libnjb.ps1   # libnjb.dll and libusb0.dll -> src-tauri\binaries
 pwsh -File drivers\build-libwdi.ps1   # wdi-simple.exe -> drivers
 ```
 
-On Linux, `sudo apt install libnjb-tools`.
+On Linux, `sudo apt install libnjb5`.
 
 The **Logs / Diagnostics** button shows what the app sent to the player and what came back. Please
 include it in bug reports.

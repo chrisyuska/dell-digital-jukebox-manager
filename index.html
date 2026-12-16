@@ -332,7 +332,7 @@
             <button type="button" class="modal-close" id="btn-close-modal" aria-label="Close">&times;</button>
           </div>
           <div class="modal-body">
-            <p>The app talks to the player with the command-line programs from <a href="https://libnjb.sourceforge.net/" target="_blank" rel="noopener noreferrer">libnjb</a>. Supported players: Dell Digital Jukebox (1st and 2nd generation) and Dell Pocket DJ.</p>
+            <p>The app talks to the player with <a href="https://libnjb.sourceforge.net/" target="_blank" rel="noopener noreferrer">libnjb</a>. While the app is open, the player shows "Docked" and its buttons are locked, as with Dell's own software; it undocks when you close the app or unplug it. Supported players: Dell Digital Jukebox (1st and 2nd generation) and Dell Pocket DJ.</p>
 
             <div class="guide-section" data-os="windows">
               <h4>Windows 10 &amp; 11</h4>
@@ -345,7 +345,7 @@
 
             <div class="guide-section" data-os="linux">
               <h4>Linux</h4>
-              <p>Install libnjb's tools and allow your user to reach the player without <code>sudo</code>. On other distributions, install libnjb's sample programs (<code>njb-tracks</code>, <code>njb-gettr</code>…) from your package manager or build libnjb 2.2.7 from source.</p>
+              <p>Install libnjb and allow your user to reach the player without <code>sudo</code>. On other distributions, install the libnjb library (<code>libnjb.so.5</code>) from your package manager or build libnjb 2.2.7 from source.</p>
               <div class="code-box">
                 <pre id="udev-code-block">Loading…</pre>
                 <button type="button" class="btn btn-secondary btn-xs btn-copy" id="btn-copy-udev">Copy</button>
@@ -443,7 +443,7 @@
           <div class="modal-body">
             <div style="margin-bottom: 12px; display: flex; gap: 10px; align-items: center;">
               <span id="debug-hw-badge" class="badge">Hardware Detection: checking...</span>
-              <span id="debug-njb-badge" class="badge">libnjb-tools: checking...</span>
+              <span id="debug-njb-badge" class="badge">libnjb: checking...</span>
               <button class="btn btn-secondary btn-xs" id="btn-refresh-debug-logs">Refresh Logs</button>
               <button class="btn btn-secondary btn-xs" id="btn-copy-debug-logs">Copy All Logs</button>
             </div>

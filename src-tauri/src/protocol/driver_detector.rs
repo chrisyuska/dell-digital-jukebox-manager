@@ -1,7 +1,7 @@
 //! Whether this computer is set up to talk to the player, and (on Windows) installing the driver.
 //!
-//! The libnjb helpers the app runs are built against libusb-win32 on Windows, so the player must use
-//! the libusb0 driver there: WinUSB or libusbK (what Zadig usually installs) won't work with them.
+//! The libnjb.dll the app loads is built against libusb-win32 on Windows, so the player must use
+//! the libusb0 driver there: WinUSB or libusbK (what Zadig usually installs) won't work with it.
 
 #[allow(unused_imports)]
 use crate::protocol::dell_dj::{DjManager, FoundDevice, SUPPORTED_DEVICES};
@@ -56,7 +56,7 @@ pub fn pnputil_lists_our_driver(enum_drivers_output: &str) -> bool {
     })
 }
 
-/// Linux: tools installed? player plugged in? can this user open it?
+/// Linux: libnjb installed? player plugged in? can this user open it?
 pub fn linux_verdict(tools: bool, device: Option<&str>, can_open: Option<bool>) -> DriverStatus {
     let present = device.is_some();
     if !tools {
@@ -65,7 +65,7 @@ pub fn linux_verdict(tools: bool, device: Option<&str>, can_open: Option<bool>) 
             false,
             present,
             true,
-            "The libnjb tools aren't installed. On Debian or Ubuntu: sudo apt install libnjb-tools",
+            "libnjb isn't installed. On Debian or Ubuntu: sudo apt install libnjb5",
         );
     }
     if can_open == Some(false) {
@@ -83,7 +83,7 @@ pub fn linux_verdict(tools: bool, device: Option<&str>, can_open: Option<bool>) 
     }
 }
 
-/// macOS and others: everything depends on the libnjb tools being on hand
+/// Other systems: everything depends on libnjb being installed
 pub fn other_os_verdict(os: &str, tools: bool, device: Option<&str>) -> DriverStatus {
     if !tools {
         return status(
@@ -91,7 +91,7 @@ pub fn other_os_verdict(os: &str, tools: bool, device: Option<&str>) -> DriverSt
             false,
             device.is_some(),
             true,
-            "The libnjb command-line tools (njb-tracks, njb-gettr…) weren't found. See the USB Setup Guide.",
+            "libnjb wasn't found. See the USB Setup Guide.",
         );
     }
     match device {
@@ -201,13 +201,13 @@ impl DriverDetector {
         {
             let device = DjManager::connected_device();
             let can_open = device.as_ref().and_then(|d| DjManager::can_open_device(d).ok());
-            linux_verdict(DjManager::has_system_libnjb(), device.map(|d| d.name), can_open)
+            linux_verdict(DjManager::libnjb_available(), device.map(|d| d.name), can_open)
         }
 
         #[cfg(not(any(target_os = "windows", target_os = "linux")))]
         {
             let device = DjManager::connected_device();
-            other_os_verdict(std::env::consts::OS, DjManager::has_system_libnjb(), device.map(|d| d.name))
+            other_os_verdict(std::env::consts::OS, DjManager::libnjb_available(), device.map(|d| d.name))
         }
     }
 
@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn other_os_verdict_needs_the_tools() {
+    fn other_os_verdict_needs_libnjb() {
         assert!(other_os_verdict("macos", false, None).needs_action);
         assert!(!other_os_verdict("macos", true, Some("Dell Digital Jukebox")).needs_action);
     }

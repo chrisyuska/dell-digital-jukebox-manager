@@ -657,10 +657,11 @@ dependencies = [
 
 [[package]]
 name = "dell-dj-manager"
-version = "0.3.1"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "id3",
+ "libloading",
  "once_cell",
  "rusb",
  "serde",

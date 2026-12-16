@@ -5,13 +5,12 @@ contain the software below, each under its own license.
 
 ## libnjb 2.2.7 (Windows installer)
 
-The `njb-*.exe` tools that talk to the player are libnjb's sample programs, built from the
-unmodified 2.2.7 source except for a build fix (MSVC `snprintf`) and a manifest that makes them
-read their arguments as UTF-8 (see `drivers/build-libnjb.ps1`).
+`libnjb.dll`, which talks to the player, is built from the unmodified 2.2.7 source except for a
+build fix (MSVC `snprintf`); see `drivers/build-libnjb.ps1`. On Linux the app uses the
+distribution's libnjb package instead.
 
 - Source: https://sourceforge.net/projects/libnjb/files/libnjb/2.2.7/
 - License: BSD 3-clause. Copyright (c) 2001, John Mechalas, and the libnjb contributors.
-  `windows/getopt.c`: Copyright (c) 1987 Regents of the University of California (BSD license).
 
 > Redistribution and use in source and binary forms, with or without modification, are permitted
 > provided that the following conditions are met: Redistributions of source code must retain the
@@ -32,7 +31,7 @@ read their arguments as UTF-8 (see `drivers/build-libnjb.ps1`).
 
 ## libusb-win32 1.2.7.3 (Windows installer)
 
-`libusb0.dll` (used by the njb tools) and the libusb-win32 driver (`libusb0.sys`, installed by
+`libusb0.dll` (used by libnjb.dll) and the libusb-win32 driver (`libusb0.sys`, installed by
 `wdi-simple.exe`).
 
 - Source: https://github.com/mcuee/libusb-win32 (binaries from

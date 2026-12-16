@@ -66,6 +66,13 @@ pub fn run() {
             cancel_backup,
             open_folder
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Dell DJ Manager application");
+        .build(tauri::generate_context!())
+        .expect("error while running Dell DJ Manager application")
+        .run(|_app, event| {
+            // Undock the player on the way out (the session otherwise ends with the process,
+            // without telling the player)
+            if let tauri::RunEvent::Exit = event {
+                protocol::njb::close_session(std::time::Duration::from_secs(3));
+            }
+        });
 }
