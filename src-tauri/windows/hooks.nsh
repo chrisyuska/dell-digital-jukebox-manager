@@ -3,15 +3,17 @@
 
 !macro NSIS_HOOK_PREINSTALL
   ; Close any running instances of the app or njb helper processes so files aren't locked during install/update
-  DetailPrint "Checking for running instances..."
-  nsExec::Exec 'taskkill /F /IM "Dell Digital Jukebox Manager.exe" /T'
-  nsExec::Exec 'taskkill /F /IM "dell-dj-server.exe" /T'
-  nsExec::Exec 'taskkill /F /IM "njb-handshake.exe" /T'
-  nsExec::Exec 'taskkill /F /IM "njb-getowner.exe" /T'
-  nsExec::Exec 'taskkill /F /IM "njb-getusage.exe" /T'
-  nsExec::Exec 'taskkill /F /IM "njb-tracks.exe" /T'
-  nsExec::Exec 'taskkill /F /IM "njb-playlists.exe" /T'
-  Sleep 1000
+  DetailPrint "Stopping existing Dell DJ processes..."
+  ExecWait 'cmd.exe /c taskkill /F /IM "Dell Digital Jukebox Manager.exe" /T >nul 2>&1' $0
+  ExecWait 'cmd.exe /c taskkill /F /IM "dell-dj-server.exe" /T >nul 2>&1' $0
+  ExecWait 'cmd.exe /c taskkill /F /IM "njb-*.exe" /T >nul 2>&1' $0
+  ExecWait 'cmd.exe /c taskkill /F /IM "wdi-simple.exe" /T >nul 2>&1' $0
+  Sleep 1500
+
+  ; Try deleting old libusb0.dll if present to release any dangling handle or confirm it is writable
+  IfFileExists "$INSTDIR\binaries\libusb0.dll" 0 done_pre_cleanup
+    Delete /REBOOTOK "$INSTDIR\binaries\libusb0.dll"
+  done_pre_cleanup:
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
