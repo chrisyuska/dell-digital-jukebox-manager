@@ -80,6 +80,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # full history and tags, for the changelog
 
       # Synchronize version in package.json, Cargo.toml, and tauri.conf.json with the release tag
       - name: Synchronize version from release tag
@@ -116,6 +118,27 @@ jobs:
             const cargo = fs.readFileSync(cargoPath, 'utf8');
             fs.writeFileSync(cargoPath, cargo.replace(/^version\s*=\s*\"[^\"]+\"/m, 'version = \"' + v + '\"'));
           "
+
+      # Commit subjects since the previous release tag, for the release notes
+      - name: Build changelog
+        id: changelog
+        shell: bash
+        env:
+          FULL_TAG: ${{ steps.sync-version.outputs.full_tag }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          PREV_TAG=$(git tag --merged HEAD --sort=-v:refname --list 'v*' | grep -vxF "$FULL_TAG" | head -n 1 || true)
+          {
+            echo 'body<<CHANGELOG_EOF'
+            if [ -n "$PREV_TAG" ]; then
+              echo "### Changes since $PREV_TAG"
+              git log --no-merges --reverse --format='- %s' "$PREV_TAG..HEAD" \
+                | grep -viE '^- (bump|set) (the )?version' || echo '- No code changes'
+              echo
+              echo "**Full changelog**: $REPO_URL/compare/$PREV_TAG...$FULL_TAG"
+            fi
+            echo 'CHANGELOG_EOF'
+          } >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -166,17 +189,17 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ steps.sync-version.outputs.full_tag }}
-          releaseName: 'Dell Digital Jukebox Manager ${{ steps.sync-version.outputs.full_tag }}'
+          releaseName: '${{ steps.sync-version.outputs.full_tag }}'
           releaseBody: |
             ## Dell Digital Jukebox Manager ${{ steps.sync-version.outputs.full_tag }}
 
-            Manage the music on a Dell Digital Jukebox (1st or 2nd generation) or Dell Pocket DJ.
+            Music manager for the Dell Digital Jukebox (1st or 2nd generation) and Dell Pocket DJ
 
             ### Downloads
-            - **Windows**: the `-setup.exe` installer (recommended) or `.msi`. Includes libnjb and the USB driver installer.
+            - **Windows**: the `setup.exe` installer (recommended) or `.msi`. Includes libnjb and the USB driver installer.
             - **Debian / Ubuntu**: `.deb` (installs libnjb and the udev rule) or `.AppImage` (needs `sudo apt install libnjb5`)
 
-            Not affiliated with Dell or Creative.
+            ${{ steps.changelog.outputs.body }}
           releaseDraft: ${{ inputs.draft || false }}
           prerelease: ${{ inputs.prerelease || false }}
           args: ${{ matrix.args }}
