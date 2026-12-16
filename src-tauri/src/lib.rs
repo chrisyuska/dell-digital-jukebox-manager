@@ -57,7 +57,9 @@ pub fn run() {
             generate_udev_rules,
             check_driver_status,
             install_system_driver,
-            get_debug_info
+            get_debug_info,
+            get_track_audio,
+            get_track_audio_progress
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dell DJ Manager application");

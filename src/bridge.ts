@@ -134,4 +134,20 @@ export class BackendBridge {
     const res = await fetch('/api/debug');
     return res.json();
   }
+
+  /** Copy a track off the connected Dell DJ; resolves to the audio file's bytes (desktop app only) */
+  async getTrackAudio(trackId: number): Promise<ArrayBuffer> {
+    if (this.isTauri) {
+      return (globalThis as any).window.__TAURI__.core.invoke('get_track_audio', { trackId });
+    }
+    throw new Error('Playing device tracks needs the desktop app');
+  }
+
+  /** Percent (0-100) of the current track copy */
+  async getTrackAudioProgress(): Promise<number> {
+    if (this.isTauri) {
+      return (globalThis as any).window.__TAURI__.core.invoke('get_track_audio_progress', {});
+    }
+    return 0;
+  }
 }

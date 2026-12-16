@@ -4,7 +4,7 @@ use crate::protocol::simulator::SIMULATOR;
 use id3::{Tag, TagLike};
 use once_cell::sync::Lazy;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,12 @@ static NJB_MUTEX: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 /// helper would hang the same way (and be unkillable), so njb commands are paused until the device
 /// disconnects. Cleared by `get_status` when it sees the device gone.
 static NJB_WEDGED: AtomicBool = AtomicBool::new(false);
+
+/// Progress (0-100) of the track currently being copied off the device for playback
+static AUDIO_PROGRESS: AtomicU8 = AtomicU8::new(0);
+
+/// Copied tracks kept on disk so replaying (or going back to) a song doesn't copy it again
+const AUDIO_CACHE_KEEP: usize = 20;
 
 /// Set while a background thread is reading device info, so status polls never start a second one
 static INFO_REFRESH_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -243,9 +249,11 @@ impl DjManager {
 
     /// Run a command, capturing its output, and kill it if it runs past `timeout`.
     /// Returns Ok(None) on timeout.
+    /// `on_stdout` sees stdout as it arrives (for progress output); the full output is still returned.
     fn output_with_timeout(
         mut cmd: std::process::Command,
         timeout: Duration,
+        mut on_stdout: Option<Box<dyn FnMut(&str) + Send>>,
     ) -> std::io::Result<Option<std::process::Output>> {
         use std::io::Read;
         use std::process::Stdio;
@@ -259,7 +267,18 @@ impl DjManager {
         let out_reader = std::thread::spawn(move || {
             let mut buf = Vec::new();
             if let Some(s) = stdout.as_mut() {
-                let _ = s.read_to_end(&mut buf);
+                let mut chunk = [0u8; 4096];
+                loop {
+                    match s.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(cb) = on_stdout.as_mut() {
+                                cb(&String::from_utf8_lossy(&chunk[..n]));
+                            }
+                        }
+                    }
+                }
             }
             buf
         });
@@ -293,6 +312,16 @@ impl DjManager {
 
     /// Run an njb command with NJB_MUTEX held and UTF-8 environment variable set
     fn run_njb(program: &str, args: &[&str]) -> Option<std::process::Output> {
+        Self::run_njb_with(program, args, Self::njb_timeout(program), None)
+    }
+
+    /// `run_njb` with an explicit timeout and an optional stdout callback
+    fn run_njb_with(
+        program: &str,
+        args: &[&str],
+        timeout: Duration,
+        on_stdout: Option<Box<dyn FnMut(&str) + Send>>,
+    ) -> Option<std::process::Output> {
         let tool_path = Self::resolve_njb_tool(program)?;
         let _guard = NJB_MUTEX.lock().unwrap();
         let full_cmd = format!("{} {}", program, args.join(" "));
@@ -310,8 +339,7 @@ impl DjManager {
         for arg in args {
             cmd.arg(arg);
         }
-        let timeout = Self::njb_timeout(program);
-        match Self::output_with_timeout(cmd, timeout) {
+        match Self::output_with_timeout(cmd, timeout, on_stdout) {
             Ok(None) => {
                 NJB_WEDGED.store(true, Ordering::SeqCst);
                 log_debug(format!(
@@ -324,15 +352,20 @@ impl DjManager {
             Ok(Some(output)) => {
                 let stdout_preview = String::from_utf8_lossy(&output.stdout);
                 let stderr_preview = String::from_utf8_lossy(&output.stderr);
-                let first_stdout = stdout_preview.lines().next().unwrap_or("<empty>");
-                let first_stderr = stderr_preview.lines().next().unwrap_or("<empty>");
+                let preview = |text: &str| -> String {
+                    let line = text.lines().next().unwrap_or("<empty>").trim();
+                    let line = line.rsplit('\r').next().unwrap_or(line);
+                    line.chars().take(160).collect()
+                };
+                let first_stdout = preview(&stdout_preview);
+                let first_stderr = preview(&stderr_preview);
                 log_debug(format!(
                     "run_njb '{}' -> status: {}, stdout_lines: {}, stdout[0]: '{}', stderr[0]: '{}'",
                     full_cmd,
                     output.status,
                     stdout_preview.lines().count(),
-                    first_stdout.trim(),
-                    first_stderr.trim()
+                    first_stdout,
+                    first_stderr
                 ));
                 Some(output)
             }
@@ -342,6 +375,115 @@ impl DjManager {
             }
         }
     }
+    /// Copy a track off the device so the computer can play it, returning the file's bytes.
+    /// Copies are cached in the temp folder, keyed by track id and size.
+    pub fn fetch_track_audio(track_id: u32) -> Result<Vec<u8>, String> {
+        let track = HARDWARE_CACHE
+            .lock()
+            .unwrap()
+            .tracks
+            .iter()
+            .find(|t| t.id == track_id)
+            .cloned()
+            .ok_or_else(|| "That track isn't in the device's track list. Try refreshing the tracks.".to_string())?;
+
+        let ext = match track.codec.to_uppercase().as_str() {
+            "MP3" => "mp3",
+            "WAV" => "wav",
+            other => {
+                return Err(format!(
+                    "{} tracks can't be played on the computer; only MP3 and WAV can.",
+                    other
+                ))
+            }
+        };
+
+        let cache_dir = std::env::temp_dir().join("dell-dj-manager").join("audio");
+        std::fs::create_dir_all(&cache_dir)
+            .map_err(|e| format!("Couldn't create the audio cache folder: {}", e))?;
+        let size = track.filesize_bytes;
+        let final_path = cache_dir.join(format!("{}-{}.{}", track_id, size, ext));
+
+        let cached_ok = size > 0
+            && std::fs::metadata(&final_path).map(|m| m.len() == size).unwrap_or(false);
+        if !cached_ok {
+            let part_path = final_path.with_extension("part");
+            let _ = std::fs::remove_file(&part_path);
+            let part_str = part_path
+                .to_str()
+                .ok_or_else(|| "The audio cache path isn't valid text.".to_string())?
+                .to_string();
+
+            AUDIO_PROGRESS.store(0, Ordering::SeqCst);
+            let on_stdout: Box<dyn FnMut(&str) + Send> = Box::new(|chunk: &str| {
+                if let Some(pct) = Self::parse_gettr_progress(chunk) {
+                    AUDIO_PROGRESS.store(pct, Ordering::SeqCst);
+                }
+            });
+
+            // Allow 30s plus ~150 KB/s of transfer; a stalled copy wedges like any other njb call
+            let timeout = Duration::from_secs(30 + size / 150_000);
+            let id_str = track_id.to_string();
+            let size_str = size.to_string();
+            let mut args: Vec<&str> = Vec::new();
+            if size > 0 {
+                // Passing the size skips gettr's scan of the whole library
+                args.extend(["-s", size_str.as_str()]);
+            }
+            args.extend([id_str.as_str(), part_str.as_str()]);
+
+            let output = Self::run_njb_with("njb-gettr", &args, timeout, Some(on_stdout))
+                .ok_or_else(|| "Couldn't copy the track from the Dell DJ (see Logs).".to_string())?;
+
+            // gettr exits 0 even when the copy fails, so check what actually landed on disk
+            let got = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+            if got == 0 || (size > 0 && got != size) {
+                let _ = std::fs::remove_file(&part_path);
+                let err = String::from_utf8_lossy(&output.stderr);
+                let reason = err.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("incomplete copy");
+                return Err(format!("Couldn't copy the track from the Dell DJ: {}", reason));
+            }
+            std::fs::rename(&part_path, &final_path)
+                .map_err(|e| format!("Couldn't save the copied track: {}", e))?;
+            Self::prune_audio_cache(&cache_dir);
+        }
+
+        AUDIO_PROGRESS.store(100, Ordering::SeqCst);
+        std::fs::read(&final_path).map_err(|e| format!("Couldn't read the copied track: {}", e))
+    }
+
+    /// Latest percentage in a chunk of gettr output, which prints
+    /// "Progress: <sent> of <total> (<pct>%)\r" repeatedly as it copies
+    pub fn parse_gettr_progress(chunk: &str) -> Option<u8> {
+        chunk.split('\r').rev().find_map(|line| {
+            let open = line.rfind('(')?;
+            let rest = &line[open + 1..];
+            let pct = rest.split('%').next()?;
+            if !rest.contains('%') {
+                return None;
+            }
+            pct.trim().parse::<u8>().ok().map(|p| p.min(100))
+        })
+    }
+
+    pub fn track_audio_progress() -> u8 {
+        AUDIO_PROGRESS.load(Ordering::SeqCst)
+    }
+
+    /// Keep only the most recently copied tracks
+    fn prune_audio_cache(dir: &Path) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().map_or(false, |x| x != "part"))
+            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+            .collect();
+        files.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, path) in files.into_iter().skip(AUDIO_CACHE_KEEP) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
     pub fn has_system_libnjb() -> bool {
         Self::resolve_njb_tool("njb-handshake").is_some()
             || Self::resolve_njb_tool("njb-tracks").is_some()
@@ -1273,6 +1415,21 @@ impl DjManager {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_parse_gettr_progress() {
+        use super::DjManager;
+        assert_eq!(DjManager::parse_gettr_progress("Progress: 100 of 400 (25%)\r"), Some(25));
+        // Several updates in one chunk: the last one wins
+        assert_eq!(
+            DjManager::parse_gettr_progress("Progress: 100 of 400 (25%)\rProgress: 300 of 400 (75%)\r"),
+            Some(75)
+        );
+        // A chunk cut mid-update falls back to the last complete one
+        assert_eq!(DjManager::parse_gettr_progress("Progress: 100 of 400 (25%)\rProgress: 3"), Some(25));
+        assert_eq!(DjManager::parse_gettr_progress("Progress: 300 of 400 (7"), None);
+        assert_eq!(DjManager::parse_gettr_progress("Locating track 12\n"), None);
+    }
+
     use super::*;
     use std::io::Write;
 

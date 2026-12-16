@@ -81,7 +81,7 @@ try {
     $objFiles = Get-ChildItem -Filter "*.obj" | ForEach-Object { $_.FullName }
     & lib.exe /OUT:libnjb.lib $objFiles
 
-    # 4. Compile sample CLI programs (handshake, getowner, getusage, tracks, pl, sendtr, deltr)
+    # 4. Compile sample CLI programs (handshake, getowner, getusage, tracks, pl, sendtr, deltr, gettr)
     $sampleDir = Join-Path $buildDir "sample"
     $samples = @(
         @{ Name = "njb-handshake"; Source = "handshake.c" },
@@ -92,7 +92,8 @@ try {
         @{ Name = "njb-playlists"; Source = "playlists.c" },
         @{ Name = "njb-pl";        Source = "pl.c" },
         @{ Name = "njb-sendtr";    Source = "sendtr.c" },
-        @{ Name = "njb-deltr";     Source = "deltr.c" }
+        @{ Name = "njb-deltr";     Source = "deltr.c" },
+        @{ Name = "njb-gettr";     Source = "gettr.c" }
     )
 
     $libusbLibPath = Join-Path $libusb64 "libusb.lib"

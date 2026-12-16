@@ -176,6 +176,20 @@ pub async fn scan_local_folder(folder_path: String) -> Result<Vec<Track>, String
     .map_err(|e| format!("Task join error: {}", e))?
 }
 
+/// Copy a track off the device and return its raw bytes (sent to the page as an ArrayBuffer)
+#[tauri::command]
+pub async fn get_track_audio(track_id: u32) -> Result<tauri::ipc::Response, String> {
+    let bytes = tokio::task::spawn_blocking(move || DjManager::fetch_track_audio(track_id))
+        .await
+        .map_err(|e| format!("Task join error: {}", e))??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub fn get_track_audio_progress() -> u8 {
+    DjManager::track_audio_progress()
+}
+
 #[tauri::command]
 pub async fn check_driver_status() -> Result<DriverStatus, String> {
     tokio::task::spawn_blocking(DriverDetector::check_status)

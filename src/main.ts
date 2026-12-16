@@ -119,6 +119,9 @@ function updateDeviceActivity() {
   if (deviceInfoLoading) {
     title = 'Connecting to your Dell DJ…';
     detail = 'Reading the owner name, firmware and storage.';
+  } else if (audioLoading) {
+    title = `Loading "${audioLoading.title}" from your Dell DJ… ${audioLoading.percent}%`;
+    detail = 'Songs are copied to the computer before they play. Ones you\'ve played recently start right away.';
   } else if (tracksLoading) {
     title = 'Reading your music library…';
     detail = 'Large libraries can take a minute or two. The player shows "Docked" while it\'s being read.';
@@ -215,6 +218,8 @@ async function refreshDeviceStatus() {
     // (refreshTracks/refreshPlaylists show placeholders straight away while the device is read)
     if (lastConnectedHardwareState !== null && lastConnectedHardwareState !== isHw) {
       console.log(`Hardware state changed from ${lastConnectedHardwareState} to ${isHw}. Refreshing tracks and playlists.`);
+      stopDeviceAudio();
+      failedAudioTrackId = null;
       refreshTracks();
       refreshPlaylists();
     }
@@ -562,28 +567,179 @@ function startPlaybackTicker() {
 
   playbackInterval = setInterval(() => {
     if (currentLcdState && currentLcdState.is_playing && currentLcdState.screen_mode === 'now_playing') {
+      const active = currentTracks[activeTrackIndex];
+      if (active && usesRealAudio(active)) {
+        // Real audio drives the clock; the audio element's 'ended' event advances the track.
+        // While the song is still being copied, the clock holds at 0.
+        if (audioTrackId === active.id) {
+          currentLcdState.elapsed_sec = Math.floor(deviceAudio.currentTime);
+          if (Number.isFinite(deviceAudio.duration) && deviceAudio.duration > 0) {
+            currentLcdState.total_sec = Math.round(deviceAudio.duration);
+          }
+          renderLcdClock(currentLcdState);
+        }
+        return;
+      }
+
       if (currentLcdState.elapsed_sec < currentLcdState.total_sec) {
         currentLcdState.elapsed_sec += 1;
-        const timeElapsedEl = document.getElementById('lcd-time-elapsed');
-        const timeTotalEl = document.getElementById('lcd-time-total');
-        const progressFill = document.getElementById('lcd-progress-fill');
-
-        if (timeElapsedEl) timeElapsedEl.textContent = formatLcdTime(currentLcdState.elapsed_sec);
-        const remainingSec = Math.max(0, currentLcdState.total_sec - currentLcdState.elapsed_sec);
-        if (timeTotalEl) timeTotalEl.textContent = formatLcdTime(remainingSec, true);
-
-        const progressPct = (currentLcdState.elapsed_sec / currentLcdState.total_sec) * 100;
-        if (progressFill) progressFill.style.width = `${progressPct}%`;
+        renderLcdClock(currentLcdState);
       } else {
-        // Auto-advance to next track!
-        (window as any).nextTrack();
+        // Auto-advance to next track (doesn't wake the backlight, like the real player)
+        (window as any).nextTrack({ auto: true });
       }
     }
   }, 1000);
 }
 
+function renderLcdClock(lcd: LcdDisplayState) {
+  const timeElapsedEl = document.getElementById('lcd-time-elapsed');
+  const timeTotalEl = document.getElementById('lcd-time-total');
+  const progressFill = document.getElementById('lcd-progress-fill');
+
+  if (timeElapsedEl) timeElapsedEl.textContent = formatLcdTime(lcd.elapsed_sec);
+  const remainingSec = Math.max(0, lcd.total_sec - lcd.elapsed_sec);
+  if (timeTotalEl) timeTotalEl.textContent = formatLcdTime(remainingSec, true);
+
+  const progressPct = lcd.total_sec > 0 ? Math.min(100, (lcd.elapsed_sec / lcd.total_sec) * 100) : 0;
+  if (progressFill) progressFill.style.width = `${progressPct}%`;
+}
+
+// ---------- Real audio for tracks on the connected Dell DJ ----------
+// The device can't stream: each song is copied to the computer first (cached), then played here.
+const deviceAudio = new Audio();
+let audioTrackId: number | null = null; // track loaded in deviceAudio
+let audioUrl: string | null = null;
+let wantedAudioTrackId: number | null = null; // latest track the LCD selected
+let failedAudioTrackId: number | null = null; // don't retry a copy that just failed
+let audioLoadTimer: ReturnType<typeof setTimeout> | null = null;
+let audioLoadInFlight = false;
+let audioLoading: { title: string; percent: number } | null = null;
+let audioProgressTimer: ReturnType<typeof setInterval> | null = null;
+
+function audioMime(track: Track): string | null {
+  switch (track.codec.toUpperCase()) {
+    case 'MP3': return 'audio/mpeg';
+    case 'WAV': return 'audio/wav';
+    default: return null; // WMA isn't supported by the app's audio engine
+  }
+}
+
+/** Whether this track plays real audio (device connected, playable format, last copy didn't fail) */
+function usesRealAudio(track: Track): boolean {
+  return isHardwareActive() && audioMime(track) !== null && failedAudioTrackId !== track.id;
+}
+
+function stopDeviceAudio() {
+  deviceAudio.pause();
+  deviceAudio.removeAttribute('src');
+  deviceAudio.load();
+  if (audioUrl) URL.revokeObjectURL(audioUrl);
+  audioUrl = null;
+  audioTrackId = null;
+  wantedAudioTrackId = null;
+  if (audioLoadTimer) clearTimeout(audioLoadTimer);
+  audioLoadTimer = null;
+}
+
+/**
+ * Make the computer's audio follow the LCD: play the selected track if the LCD says it's playing,
+ * otherwise pause. `delayMs` debounces scrolling through tracks so each one isn't copied.
+ */
+function syncDeviceAudio(delayMs: number = 0) {
+  const active = currentTracks[activeTrackIndex];
+  const playing = !!currentLcdState?.is_playing;
+  if (!active || !isHardwareActive()) {
+    deviceAudio.pause();
+    return;
+  }
+  if (!audioMime(active)) {
+    deviceAudio.pause();
+    if (playing && wantedAudioTrackId !== active.id) {
+      showToast(`"${active.title}" is ${active.codec}, which can't be played on the computer (only MP3 and WAV).`, 'info');
+    }
+    wantedAudioTrackId = active.id;
+    return;
+  }
+
+  if (audioTrackId === active.id) {
+    if (playing) {
+      deviceAudio.play().catch(err => console.warn('Audio play failed:', err));
+    } else {
+      deviceAudio.pause();
+    }
+    return;
+  }
+
+  // A different track is selected: stop the old one and (if playing) copy and play the new one
+  deviceAudio.pause();
+  if (!playing) return;
+  wantedAudioTrackId = active.id;
+  if (audioLoadTimer) clearTimeout(audioLoadTimer);
+  audioLoadTimer = setTimeout(() => {
+    audioLoadTimer = null;
+    loadWantedAudio();
+  }, delayMs);
+}
+
+async function loadWantedAudio() {
+  // One copy at a time; when it finishes it checks whether another track was selected meanwhile
+  if (audioLoadInFlight) return;
+  const id = wantedAudioTrackId;
+  if (id === null || id === audioTrackId || id === failedAudioTrackId) return;
+  const track = currentTracks.find(t => t.id === id);
+  const mime = track ? audioMime(track) : null;
+  if (!track || !mime) return;
+
+  audioLoadInFlight = true;
+  audioLoading = { title: track.title, percent: 0 };
+  updateDeviceActivity();
+  audioProgressTimer = setInterval(async () => {
+    try {
+      const pct = await bridge.getTrackAudioProgress();
+      if (audioLoading) {
+        audioLoading.percent = pct;
+        updateDeviceActivity();
+      }
+    } catch {}
+  }, 400);
+
+  try {
+    const bytes = await bridge.getTrackAudio(id);
+    // Only use it if it's still the selected track
+    if (wantedAudioTrackId === id && isHardwareActive()) {
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+      audioUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+      deviceAudio.src = audioUrl;
+      audioTrackId = id;
+      if (currentLcdState?.is_playing && currentTracks[activeTrackIndex]?.id === id) {
+        await deviceAudio.play().catch(err => {
+          showToast(`Couldn't start playback: ${err}`, 'error');
+        });
+      }
+    }
+  } catch (err) {
+    failedAudioTrackId = id;
+    showToast(`Couldn't play "${track.title}": ${err}`, 'error', 8000);
+  } finally {
+    audioLoadInFlight = false;
+    audioLoading = null;
+    if (audioProgressTimer) clearInterval(audioProgressTimer);
+    audioProgressTimer = null;
+    updateDeviceActivity();
+    if (wantedAudioTrackId !== null && wantedAudioTrackId !== audioTrackId && wantedAudioTrackId !== failedAudioTrackId) {
+      loadWantedAudio();
+    }
+  }
+}
+
+deviceAudio.addEventListener('ended', () => {
+  (window as any).nextTrack({ auto: true });
+});
+
+// Backlight: only the hardware buttons and the roller wake it (their own handlers do that).
+// Track changes, auto-advance and table clicks don't, matching the real player.
 async function togglePlayPause() {
-  backlight?.wake();
   const prevElapsed = currentLcdState ? currentLcdState.elapsed_sec : 0;
   const newState = await bridge.controlLcd('play_pause', prevElapsed.toString());
   if (newState) {
@@ -592,17 +748,20 @@ async function togglePlayPause() {
     }
     currentLcdState = newState;
     renderLcd(currentLcdState);
+    syncDeviceAudio();
   }
 }
 
 // Global actions exposed to HTML onclick
 (window as any).playTrackOnDj = async (trackId: number) => {
-  backlight?.wake();
   const track = currentTracks.find(t => t.id === trackId);
   if (track) {
     activeTrackIndex = currentTracks.indexOf(track);
+    // An explicit play retries a track whose copy failed before
+    if (failedAudioTrackId === trackId) failedAudioTrackId = null;
     currentLcdState = await bridge.controlLcd('select_track', trackId.toString());
     renderLcd(currentLcdState);
+    syncDeviceAudio();
   }
 };
 
@@ -629,25 +788,28 @@ async function togglePlayPause() {
   }
 };
 
-(window as any).nextTrack = async () => {
-  backlight?.wake();
+// When the user skips through tracks, wait for them to settle before copying one off the device
+const SKIP_SETTLE_MS = 600;
+
+(window as any).nextTrack = async (opts?: { auto?: boolean }) => {
   if (currentTracks.length === 0) return;
   activeTrackIndex = (activeTrackIndex + 1) % currentTracks.length;
   const nextTrack = currentTracks[activeTrackIndex];
   if (nextTrack) {
     currentLcdState = await bridge.controlLcd('select_track', nextTrack.id.toString());
     renderLcd(currentLcdState);
+    syncDeviceAudio(opts?.auto ? 0 : SKIP_SETTLE_MS);
   }
 };
 
 (window as any).prevTrack = async () => {
-  backlight?.wake();
   if (currentTracks.length === 0) return;
   activeTrackIndex = (activeTrackIndex - 1 + currentTracks.length) % currentTracks.length;
   const prevTrack = currentTracks[activeTrackIndex];
   if (prevTrack) {
     currentLcdState = await bridge.controlLcd('select_track', prevTrack.id.toString());
     renderLcd(currentLcdState);
+    syncDeviceAudio(SKIP_SETTLE_MS);
   }
 };
 
