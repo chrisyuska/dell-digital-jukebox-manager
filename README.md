@@ -1,7 +1,7 @@
 # Dell Digital Jukebox Manager
 
 A desktop app for managing the music on a Dell Digital Jukebox, the hard-drive MP3 player Dell sold
-in 2003–2005. It runs on Windows, Linux and macOS.
+in 2003–2005. It runs on Windows and Linux.
 
 Tested with a 1st-generation Dell Digital Jukebox. The 2nd-generation Dell DJ and the Dell Pocket DJ
 use the same protocol and are recognized, but haven't been tested yet: reports are welcome.
@@ -46,13 +46,6 @@ sudo apt install ./Dell.Digital.Jukebox.Manager_*_amd64.deb libnjb-tools
 The `.deb` package installs a udev rule that lets you use the player without `sudo`. With the
 AppImage, install `libnjb-tools` and copy the rule from the app's **USB Setup Guide** yourself.
 
-### macOS
-
-The app talks to the player through libnjb's command-line tools, and there's no ready-made macOS
-package of them. Build [libnjb 2.2.7](https://sourceforge.net/projects/libnjb/files/libnjb/2.2.7/)
-from source (it needs `libusb-compat`) and copy its sample programs (`njb-tracks`, `njb-gettr`,
-`njb-pl`, …) to `/usr/local/bin` or `/opt/homebrew/bin`.
-
 ## How it works
 
 Dell's jukeboxes were made by Creative and speak Creative's PDE protocol over USB (USB IDs
@@ -83,7 +76,7 @@ pwsh -File drivers\build-libnjb.ps1   # njb-*.exe and libusb0.dll -> src-tauri\b
 pwsh -File drivers\build-libwdi.ps1   # wdi-simple.exe -> drivers
 ```
 
-On Linux, `sudo apt install libnjb-tools`; on macOS, see above.
+On Linux, `sudo apt install libnjb-tools`.
 
 The **Logs / Diagnostics** button shows what the app sent to the player and what came back. Please
 include it in bug reports.

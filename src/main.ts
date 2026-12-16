@@ -1706,7 +1706,7 @@ function copyText(text: string, done: string) {
 async function openSetupGuide() {
   const modal = document.getElementById('setup-modal');
   if (!modal) return;
-  const os = driverOs || (navigator.userAgent.includes('Windows') ? 'windows' : navigator.userAgent.includes('Mac') ? 'macos' : 'linux');
+  const os = driverOs || (navigator.userAgent.includes('Windows') ? 'windows' : 'linux');
   document.querySelectorAll<HTMLElement>('#setup-modal .guide-section').forEach(section => {
     const mine = section.dataset.os === os;
     section.classList.toggle('guide-current', mine);
