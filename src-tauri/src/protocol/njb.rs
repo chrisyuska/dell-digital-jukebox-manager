@@ -15,7 +15,7 @@ use crate::protocol::dell_dj::log_debug;
 use libloading::Library;
 use once_cell::sync::Lazy;
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -786,8 +786,62 @@ fn worker_sender() -> Result<mpsc::Sender<Msg>, String> {
     Ok(tx)
 }
 
+/// What the worker tells a caller about its job
+enum Reply<T> {
+    Started,
+    Done(Result<T, String>),
+}
+
+/// A job's state, settled with compare-and-swap so a job can't start just as its caller gives up
+const QUEUED: u8 = 0;
+const RUNNING: u8 = 1;
+const ABANDONED: u8 = 2;
+
+/// How often a caller whose job is still queued checks whether the job ahead of it got stuck
+const QUEUE_CHECK: Duration = Duration::from_millis(250);
+
+#[derive(Debug, PartialEq)]
+enum Waited<T> {
+    Done(Result<T, String>),
+    /// No answer within the timeout after the job started
+    TimedOut,
+    /// Gave up while queued, because a job ahead of it got stuck
+    Stuck,
+    /// The worker thread is gone
+    Gone,
+}
+
+/// Wait for a job's answer. The timeout counts from when the job starts, so a short command
+/// queued behind a long transfer isn't taken for a stuck player. While it's queued it waits as
+/// long as the jobs ahead of it take, unless one of them gets stuck (`wedged`).
+fn wait_for<T>(rx: &mpsc::Receiver<Reply<T>>, state: &AtomicU8, timeout: Duration, wedged: impl Fn() -> bool) -> Waited<T> {
+    let mut deadline: Option<Instant> = None;
+    loop {
+        let wait = match deadline {
+            Some(d) => d.saturating_duration_since(Instant::now()),
+            None => QUEUE_CHECK,
+        };
+        match rx.recv_timeout(wait) {
+            Ok(Reply::Started) => deadline = Some(Instant::now() + timeout),
+            Ok(Reply::Done(result)) => return Waited::Done(result),
+            Err(mpsc::RecvTimeoutError::Timeout) => match deadline {
+                Some(d) if Instant::now() >= d => return Waited::TimedOut,
+                Some(_) => {}
+                None => {
+                    // Give up only if the job hasn't started meanwhile; if it has, wait for it
+                    if wedged() && state.compare_exchange(QUEUED, ABANDONED, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                        return Waited::Stuck;
+                    }
+                }
+            },
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Waited::Gone,
+        }
+    }
+}
+
 /// Run `f` with the player, opening (docking) the session first if needed. Waits up to `timeout`
-/// for the answer. If `f` fails, the session is closed so the next call starts a fresh one.
+/// for the answer once `f` starts; until then it waits behind earlier calls. If `f` fails, the
+/// session is closed so the next call starts a fresh one.
 pub fn run<T: Send + 'static>(
     what: &str,
     timeout: Duration,
@@ -797,9 +851,9 @@ pub fn run<T: Send + 'static>(
         return Err(STUCK.to_string());
     }
     let tx = worker_sender()?;
-    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-    let abandoned = Arc::new(AtomicBool::new(false));
-    let job_abandoned = abandoned.clone();
+    let (reply_tx, reply_rx) = mpsc::sync_channel(2);
+    let state = Arc::new(AtomicU8::new(QUEUED));
+    let job_state = state.clone();
     let job_what = what.to_string();
     // Counts the job as pending until the worker has run or skipped it (or dropped it unsent)
     struct Pending;
@@ -813,10 +867,11 @@ pub fn run<T: Send + 'static>(
     let job: Job = Box::new(move |device: &mut Device| {
         let _pending = pending;
         // The caller gave up while this waited behind a stuck call: don't change the player now
-        if job_abandoned.load(Ordering::SeqCst) {
-            log_debug(format!("{}: skipped, the request had already timed out", job_what));
+        if job_state.compare_exchange(QUEUED, RUNNING, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            log_debug(format!("{}: skipped, the request had already been given up", job_what));
             return;
         }
+        let _ = reply_tx.send(Reply::Started);
         let started = Instant::now();
         let result = device.ensure_open().and_then(|_| f(device));
         match &result {
@@ -826,13 +881,19 @@ pub fn run<T: Send + 'static>(
                 device.close();
             }
         }
-        let _ = reply_tx.send(result);
+        let _ = reply_tx.send(Reply::Done(result));
     });
+    let queued = Instant::now();
     tx.send(Msg::Run(job)).map_err(|_| "The USB thread has stopped. Restart the app.".to_string())?;
-    match reply_rx.recv_timeout(timeout) {
-        Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            abandoned.store(true, Ordering::SeqCst);
+    match wait_for(&reply_rx, &state, timeout, is_wedged) {
+        Waited::Done(result) => {
+            let waited = queued.elapsed();
+            if waited > timeout {
+                log_debug(format!("{}: waited {}s behind earlier commands", what, waited.as_secs()));
+            }
+            result
+        }
+        Waited::TimedOut => {
             WEDGED.store(true, Ordering::SeqCst);
             log_debug(format!(
                 "{}: no answer after {}s; pausing device commands until the player is reconnected",
@@ -841,7 +902,11 @@ pub fn run<T: Send + 'static>(
             ));
             Err("The Dell DJ stopped responding. Unplug the player, plug it back in, and try again.".to_string())
         }
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err("The USB thread has stopped. Restart the app.".to_string()),
+        Waited::Stuck => {
+            log_debug(format!("{}: given up, an earlier command got stuck", what));
+            Err(STUCK.to_string())
+        }
+        Waited::Gone => Err("The USB thread has stopped. Restart the app.".to_string()),
     }
 }
 
@@ -911,6 +976,56 @@ mod tests {
         let mut device = Device::new(api);
         let err = device.ensure_open().unwrap_err();
         assert!(err.contains("didn't find"), "{}", err);
+    }
+
+    #[test]
+    fn timeout_counts_from_when_the_job_starts() {
+        let (tx, rx) = mpsc::sync_channel(2);
+        let state = AtomicU8::new(QUEUED);
+        let worker = std::thread::spawn(move || {
+            // Queued behind a long transfer for longer than the job's own timeout
+            std::thread::sleep(Duration::from_millis(400));
+            tx.send(Reply::Started).unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+            tx.send(Reply::Done(Ok(7))).unwrap();
+        });
+        assert_eq!(wait_for(&rx, &state, Duration::from_millis(200), || false), Waited::Done(Ok(7)));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn a_started_job_that_runs_too_long_times_out() {
+        let (tx, rx) = mpsc::sync_channel::<Reply<u32>>(2);
+        let state = AtomicU8::new(RUNNING);
+        tx.send(Reply::Started).unwrap();
+        let started = Instant::now();
+        assert_eq!(wait_for(&rx, &state, Duration::from_millis(100), || false), Waited::TimedOut);
+        assert!(started.elapsed() >= Duration::from_millis(100));
+        drop(tx);
+    }
+
+    #[test]
+    fn a_queued_job_gives_up_when_the_job_ahead_gets_stuck() {
+        let (tx, rx) = mpsc::sync_channel::<Reply<u32>>(2);
+        let state = AtomicU8::new(QUEUED);
+        assert_eq!(wait_for(&rx, &state, Duration::from_secs(60), || true), Waited::Stuck);
+        // The worker then skips it rather than changing the player for a caller that's gone
+        assert_eq!(state.load(Ordering::SeqCst), ABANDONED);
+        drop(tx);
+    }
+
+    #[test]
+    fn a_job_that_already_started_is_waited_for_even_if_another_got_stuck() {
+        let (tx, rx) = mpsc::sync_channel(2);
+        // Started, but the Started message hasn't been read yet
+        let state = AtomicU8::new(RUNNING);
+        let worker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            tx.send(Reply::Started).unwrap();
+            tx.send(Reply::Done(Ok(1))).unwrap();
+        });
+        assert_eq!(wait_for(&rx, &state, Duration::from_secs(5), || true), Waited::Done(Ok(1)));
+        worker.join().unwrap();
     }
 
     #[test]

@@ -57,9 +57,10 @@ function activeTrack(): Track | undefined {
 let playbackInterval: any = null;
 let backlight: BacklightController | null = null;
 
-function showToast(message: string, type: 'info' | 'success' | 'error' = 'info', durationMs: number = 5000) {
+/** Show a message in the corner; returns a function that removes it */
+function showToast(message: string, type: 'info' | 'success' | 'error' = 'info', durationMs: number = 5000): () => void {
   const container = document.getElementById('toast-container');
-  if (!container) return;
+  if (!container) return () => {};
 
   const toast = document.createElement('div');
   toast.className = `app-toast toast-${type}`;
@@ -77,6 +78,25 @@ function showToast(message: string, type: 'info' | 'success' | 'error' = 'info',
 
   if (durationMs > 0) {
     setTimeout(remove, durationMs);
+  }
+  return remove;
+}
+
+/**
+ * A player command made during a transfer (songs being copied or added) runs once the song in
+ * progress is done, which can take a while for a big file: say so if it doesn't answer promptly
+ */
+async function afterCurrentSong<T>(command: Promise<T>): Promise<T> {
+  if (!backupStatus?.running && !uploadStatus?.running) return command;
+  let dismiss: (() => void) | null = null;
+  const timer = setTimeout(() => {
+    dismiss = showToast('Waiting for the song being transferred to finish…', 'info', 0);
+  }, 600);
+  try {
+    return await command;
+  } finally {
+    clearTimeout(timer);
+    dismiss?.();
   }
 }
 
@@ -353,7 +373,7 @@ function refreshTracks(): Promise<void> {
     }
     try {
       const playingId = activeTrack()?.id;
-      currentTracks = await bridge.getTracks();
+      currentTracks = await afterCurrentSong(bridge.getTracks());
       if (playQueue) {
         // Re-point the queue at the fresh track objects, dropping any that are gone
         const byId = new Map(currentTracks.map(t => [t.id, t]));
@@ -398,7 +418,7 @@ function refreshPlaylists(): Promise<void> {
       updateDeviceActivity();
     }
     try {
-      currentPlaylists = await bridge.getPlaylists();
+      currentPlaylists = await afterCurrentSong(bridge.getPlaylists());
     } catch (err) {
       console.error('Failed to get playlists:', err);
     } finally {
@@ -1209,7 +1229,7 @@ async function loadWantedAudio() {
   }, 400);
 
   try {
-    const bytes = await bridge.getTrackAudio(id);
+    const bytes = await afterCurrentSong(bridge.getTrackAudio(id));
     // Only use it if it's still the selected track
     if (wantedAudioTrackId === id && isHardwareActive()) {
       if (audioUrl) URL.revokeObjectURL(audioUrl);
@@ -1778,7 +1798,7 @@ async function deleteTrackPrompt(trackId: number) {
   });
   if (confirmed) {
     try {
-      await bridge.deleteTrack(trackId);
+      await afterCurrentSong(bridge.deleteTrack(trackId));
       if (onDevice) {
         // Drop it locally rather than re-reading the whole library from the device
         const playingId = activeTrack()?.id;
@@ -1818,7 +1838,7 @@ async function deletePlaylistPrompt(playlistId: number) {
   });
   if (confirmed) {
     try {
-      await bridge.deletePlaylist(playlistId);
+      await afterCurrentSong(bridge.deletePlaylist(playlistId));
       await refreshPlaylists();
     } catch (err) {
       showToast(`Couldn't delete the playlist: ${err}`, 'error', 8000);
@@ -2005,7 +2025,7 @@ function setupEventListeners() {
     }
     if (btn) btn.disabled = true;
     try {
-      await bridge.setOwnerName(name);
+      await afterCurrentSong(bridge.setOwnerName(name));
       showToast(`Owner name set to "${name}".`, 'success', 3000);
       input?.blur();
       await refreshDeviceStatus();
@@ -2142,7 +2162,7 @@ async function savePlaylistTracks(playlist: Playlist, trackIds: number[]): Promi
   }
   playlistWriteBusy = true;
   try {
-    const updated = await bridge.setPlaylistTracks(playlist.id, trackIds);
+    const updated = await afterCurrentSong(bridge.setPlaylistTracks(playlist.id, trackIds));
     currentPlaylists = currentPlaylists.map(p => (p.id === playlist.id ? updated : p));
     if (browseKey === 'playlist' && browseSelection === String(playlist.id)) browseSelection = String(updated.id);
     renderPlaylistsGrid(currentPlaylists);
@@ -2312,7 +2332,7 @@ function setupPlaylistDialog() {
     try {
       const fromSelection = selectedTrackIds.size > 0;
       const ids = playlistDialogTracks().map(t => t.id);
-      await bridge.createPlaylist(name, ids);
+      await afterCurrentSong(bridge.createPlaylist(name, ids));
       closePlaylistDialog();
       if (fromSelection) clearSelection();
       showToast(`Created the playlist "${name}" with ${plural(ids.length, 'song')}.`, 'success', 4000);

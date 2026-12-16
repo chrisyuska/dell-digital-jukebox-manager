@@ -464,7 +464,7 @@ impl DjManager {
     }
 
     /// Re-read power on a background thread once a minute, but only while nothing else is using
-    /// the player: a read queued behind a long copy would time out and pause device commands
+    /// the player: during a long transfer it would only queue behind it
     fn maybe_refresh_power() {
         let due = {
             let cache = HARDWARE_CACHE.lock().unwrap();
@@ -542,7 +542,7 @@ impl DjManager {
                             .is_none_or(|t| t.elapsed() >= DEVICE_INFO_RETRY);
                     (should_query, gave_up)
                 };
-                // Not while a song is being sent or copied: the read would wait behind it and time out
+                // Not while a song is being sent or copied: it would only wait behind the transfer
                 if should_query && njb::is_idle() {
                     Self::spawn_device_info_refresh();
                 } else {
