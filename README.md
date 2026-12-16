@@ -1,10 +1,10 @@
 # Dell Digital Jukebox Manager
 
-A desktop app for managing the music on a Dell Digital Jukebox, the hard-drive MP3 player Dell sold
-in 2003–2005. It runs on Windows and Linux.
+A desktop app for managing the music on a Dell Digital Jukebox, the MP3 player Dell sold in
+2003–2005. It runs on Windows and Linux.
 
 Tested with a 1st-generation Dell Digital Jukebox. The 2nd-generation Dell DJ and the Dell Pocket DJ
-use the same protocol and are recognized, but haven't been tested yet: reports are welcome.
+use the same protocol and are recognized, but haven't been tested yet.
 
 ## Features
 
@@ -19,8 +19,6 @@ use the same protocol and are recognized, but haven't been tested yet: reports a
 - **Storage**: see how full the drive is
 - **Simulator**: with no player plugged in, the app shows a simulated Dell DJ with demo songs
 
-Adding songs to the player isn't available yet.
-
 ## Install
 
 Download the latest version from the
@@ -32,10 +30,7 @@ Run the `-setup.exe` installer. It includes everything the app needs.
 
 The player needs the **libusb-win32** USB driver. The first time you plug it in, the app offers to
 install it: click **Install Driver** and approve the administrator prompt, then unplug the player and
-plug it back in. You don't need Zadig. If Zadig already gave the player a different driver (WinUSB
-or libusbK), the app offers to switch it, because the tools it uses only work with libusb-win32.
-
-Windows may warn that the installer is from an unknown publisher: it isn't code-signed yet.
+plug it back in.
 
 ### Debian and Ubuntu
 
@@ -45,14 +40,6 @@ sudo apt install ./Dell.Digital.Jukebox.Manager_*_amd64.deb libnjb-tools
 
 The `.deb` package installs a udev rule that lets you use the player without `sudo`. With the
 AppImage, install `libnjb-tools` and copy the rule from the app's **USB Setup Guide** yourself.
-
-## How it works
-
-Dell's jukeboxes were made by Creative and speak Creative's PDE protocol over USB (USB IDs
-`041E:4111`, `041E:4126` and `041E:4127`). The app runs the sample programs from
-[libnjb](https://libnjb.sourceforge.net/) to read and change what's on the player, and uses libusb to
-notice when one is plugged in. On Windows, the installer includes libnjb's tools built against
-libusb-win32, and [libwdi](https://github.com/pbatard/libwdi) to install the driver.
 
 ## Development
 
@@ -65,8 +52,6 @@ npm run tauri dev     # run the app
 npm test              # Rust and TypeScript tests
 npm run tauri build   # build installers for this platform
 ```
-
-The page doesn't work in a plain browser: it needs the app around it.
 
 On Windows, the app also needs libnjb's tools and `wdi-simple.exe`. Build them from an
 "x64 Native Tools Command Prompt for VS":
