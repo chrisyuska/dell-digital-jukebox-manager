@@ -23,10 +23,10 @@
             <span id="conn-text">Checking device...</span>
           </div>
           <button class="btn btn-secondary btn-sm" id="btn-show-setup">
-            <span class="icon">⚙</span> USB Setup Guide
+            <svg class="svg-icon solid" viewBox="0 0 24 24" fill-rule="evenodd" aria-hidden="true"><path d="M19.4 10.3L21.9 10.7L21.9 13.3L19.4 13.7L18.4 16.1L19.9 18.1L18.1 19.9L16.1 18.4L13.7 19.4L13.3 21.9L10.7 21.9L10.3 19.4L7.9 18.4L5.9 19.9L4.1 18.1L5.6 16.1L4.6 13.7L2.1 13.3L2.1 10.7L4.6 10.3L5.6 7.9L4.1 5.9L5.9 4.1L7.9 5.6L10.3 4.6L10.7 2.1L13.3 2.1L13.7 4.6L16.1 5.6L18.1 4.1L19.9 5.9L18.4 7.9ZM15 12a3 3 0 1 0-6 0a3 3 0 1 0 6 0Z"/></svg> USB Setup Guide
           </button>
           <button class="btn btn-secondary btn-sm" id="btn-show-debug" style="margin-left: 6px;">
-            <span class="icon">📋</span> Logs / Diagnostics
+            <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3h6v3H9zM9 11h6M9 15h6"/></svg> Logs / Diagnostics
           </button>
         </div>
       </header>
@@ -34,7 +34,7 @@
       <!-- Smart Driver Alert Banner (Shown ONLY when driver action is needed) -->
       <div class="driver-alert-banner" id="driver-alert-banner" style="display: none;">
         <div class="alert-content">
-          <span class="alert-icon">⚡</span>
+          <span class="alert-icon"><svg class="svg-icon solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2L4.5 13.5h6.5L10 22l9.5-12H13z"/></svg></span>
           <div class="alert-text">
             <strong id="driver-alert-title">Setup Needed</strong>
             <span id="driver-alert-msg"></span>
@@ -77,7 +77,7 @@
                   <div class="lcd-body lcd-view-active" id="lcd-view-playing">
                     <!-- Top Sub-Header: Play triangle on left, [EQ] badge on right -->
                     <div class="lcd-sub-header">
-                      <span class="lcd-play-indicator" id="lcd-play-icon">▶</span>
+                      <span class="lcd-play-indicator" id="lcd-play-icon"><svg class="svg-icon solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15L19.5 12z"/></svg></span>
                       <span class="lcd-eq-badge">EQ</span>
                     </div>
 
@@ -118,7 +118,7 @@
 
                   <!-- LCD Content: Transferring / USB View -->
                   <div class="lcd-body lcd-view-hidden" id="lcd-view-sync">
-                    <div class="lcd-usb-icon">⇋ USB ACTIVE ⇋</div>
+                    <div class="lcd-usb-icon"><svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h16l-4-4M20 15H4l4 4"/></svg> USB ACTIVE <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h16l-4-4M20 15H4l4 4"/></svg></div>
                     <div class="lcd-sync-title">SYNCING TRACKS</div>
                     <div class="lcd-sync-spinner" id="lcd-sync-spinner">|||||||||||||||</div>
                     <div class="lcd-sync-sub" id="lcd-sync-sub">Do not disconnect...</div>
@@ -149,7 +149,7 @@
                 <button class="dj-round-btn" id="hw-btn-back" title="Back">
                   <span class="hw-icon-back">
                     <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-                      <path d="M19 9.5H11V5.5L3.5 12 11 18.5v-4h8v-5z"/>
+                      <path d="M20.5 8.5H12V4L3 12l9 8v-4.5h8.5z"/>
                     </svg>
                   </span>
                 </button>
@@ -173,15 +173,15 @@
               <!-- LOWER CONTROL ROW: Reverse, Play, Forward Media Buttons -->
               <div class="dj-lower-controls">
                 <div class="media-btn-anchor">
-                  <div class="media-label-icon">⏮</div>
+                  <div class="media-label-icon"><svg class="svg-icon solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 5H5v14H2.5zM13 5v14L5.5 12zM21 5v14l-7.5-7z"/></svg></div>
                   <button class="dj-pill-btn dj-btn-reverse" id="hw-btn-prev" title="Previous Track"></button>
                 </div>
                 <div class="media-btn-anchor">
-                  <div class="media-label-icon center-label">▶/❚❚</div>
+                  <div class="media-label-icon center-label"><svg class="svg-icon solid" viewBox="0 0 36 24" aria-hidden="true"><path d="M1 5v14l10-7zM16 19.5l4-15h1.8l-4 15zM25 5h3.5v14H25zM31.5 5H35v14h-3.5z"/></svg></div>
                   <button class="dj-pill-btn dj-btn-play dj-pill-tall" id="hw-btn-play" title="Play / Pause"></button>
                 </div>
                 <div class="media-btn-anchor">
-                  <div class="media-label-icon">⏭</div>
+                  <div class="media-label-icon"><svg class="svg-icon solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14l7.5-7zM10.5 5v14l7.5-7zM19 5h2.5v14H19z"/></svg></div>
                   <button class="dj-pill-btn dj-btn-forward" id="hw-btn-next" title="Next Track"></button>
                 </div>
               </div>
@@ -259,15 +259,15 @@
               <!-- Track Filter & Actions -->
               <div class="table-toolbar">
                 <div class="search-box">
-                  <span class="search-icon">🔍</span>
+                  <span class="search-icon"><svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></span>
                   <input type="text" id="track-search-input" placeholder="Search by title, artist, or album..." />
                 </div>
                 <div class="table-actions">
                   <button class="btn btn-secondary btn-sm" id="btn-refresh-tracks" title="Read the songs and playlists from the player again">
-                    🔄 Refresh
+                    <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></svg> Refresh
                   </button>
                   <button class="btn btn-secondary btn-sm" id="btn-copy-to-computer" title="Copy songs from the Dell DJ to a folder on this computer">
-                    ⬇ Copy to Computer
+                    <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg> Copy to Computer
                   </button>
                 </div>
               </div>

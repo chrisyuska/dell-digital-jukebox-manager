@@ -30,6 +30,7 @@ import {
   type DriverStatus,
 } from './utils';
 import { BackendBridge, NOT_IN_APP } from './bridge';
+import { ICONS } from './icons';
 
 const bridge = new BackendBridge();
 
@@ -656,8 +657,8 @@ function renderTracksRows() {
   // In a playlist the row button takes the song out of the playlist instead of off the player
   const playlist = viewedPlaylist();
   const rowButton = (t: Track) => playlist
-    ? `<button type="button" class="btn-table-action delete" title="Remove from this playlist (the song stays on the player)" aria-label="Remove ${escapeHtml(t.title)} from the playlist" data-action="remove" data-id="${t.id}">✕</button>`
-    : `<button type="button" class="btn-table-action delete" title="Delete from the player" aria-label="Delete ${escapeHtml(t.title)}" data-action="delete" data-id="${t.id}">🗑</button>`;
+    ? `<button type="button" class="btn-table-action delete" title="Remove from this playlist (the song stays on the player)" aria-label="Remove ${escapeHtml(t.title)} from the playlist" data-action="remove" data-id="${t.id}">${ICONS.close}</button>`
+    : `<button type="button" class="btn-table-action delete" title="Delete from the player" aria-label="Delete ${escapeHtml(t.title)}" data-action="delete" data-id="${t.id}">${ICONS.trash}</button>`;
 
   tbody.innerHTML = filtered.map((t, idx) => {
     const selected = selectedTrackIds.has(t.id);
@@ -672,7 +673,7 @@ function renderTracksRows() {
       <td class="col-len">${formatTrackLength(t.length_sec)}</td>
       <td class="col-bitrate">${formatBitrate(t.bitrate_kbps)}</td>
       <td class="col-actions">
-        <button type="button" class="btn-table-action" title="Play" aria-label="Play ${escapeHtml(t.title)}" data-action="play" data-id="${t.id}">▶</button>
+        <button type="button" class="btn-table-action" title="Play" aria-label="Play ${escapeHtml(t.title)}" data-action="play" data-id="${t.id}">${ICONS.play}</button>
         ${rowButton(t)}
       </td>
     </tr>`;
@@ -868,7 +869,7 @@ function renderLcd(lcd: LcdDisplayState) {
     if (progressFill) progressFill.style.width = `${progressPct}%`;
 
     if (playIcon) {
-      playIcon.textContent = lcd.is_playing ? '▶' : '❚❚';
+      playIcon.innerHTML = lcd.is_playing ? ICONS.play : ICONS.pause;
       playIcon.style.opacity = '1';
     }
   } else if (lcd.screen_mode === 'menu') {
@@ -980,7 +981,7 @@ function renderLcdMenu() {
     return `
       <li class="${selected ? 'selected' : ''}">
         <span class="lcd-menu-label">${selected ? '&gt; ' : '&nbsp;&nbsp;'}${escapeHtml(item.label)}</span>
-        ${item.open ? '<span class="lcd-menu-arrow">›</span>' : ''}
+        ${item.open ? `<span class="lcd-menu-arrow">${ICONS.chevronRight}</span>` : ''}
       </li>`;
   }).join('');
 }

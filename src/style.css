@@ -2064,3 +2064,35 @@ span.is-loading {
   align-items: center;
   cursor: pointer;
 }
+
+/* Icons drawn as inline SVG: emoji need an emoji font, which Linux (and WSL) often lack */
+.svg-icon {
+  width: 1.15em;
+  height: 1.15em;
+  flex-shrink: 0;
+  vertical-align: -0.2em;
+}
+.svg-icon.stroke {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.svg-icon.solid { fill: currentColor; }
+.search-icon { display: flex; color: var(--text-secondary); }
+.btn-table-action .svg-icon { display: block; }
+.media-btn-anchor .media-label-icon .svg-icon {
+  width: 15px;
+  height: 15px;
+  display: block;
+  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.25));
+}
+.media-btn-anchor .media-label-icon.center-label .svg-icon { width: 22px; }
+.alert-icon { display: flex; color: #e3b341; }
+.alert-icon .svg-icon { width: 1em; height: 1em; }
+.lcd-play-indicator .svg-icon { display: block; width: 12px; height: 12px; }
+.lcd-menu-arrow { display: flex; align-items: center; }
+.lcd-menu-arrow .svg-icon { width: 1.2em; height: 1.2em; stroke-width: 3; }
+.lcd-usb-icon { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.lcd-usb-icon .svg-icon { stroke-width: 2.5; }
