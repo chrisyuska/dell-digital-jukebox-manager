@@ -1,8 +1,12 @@
 use crate::models::{DeviceStatus, LcdDisplayState, Playlist, Track};
+use crate::protocol::backup::{self, BackupStatus};
 use crate::protocol::dell_dj::{get_debug_logs, DjManager};
 use crate::protocol::driver_detector::{DriverDetector, DriverStatus};
 use id3::{Tag, TagLike};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use tauri::Manager;
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 use walkdir::WalkDir;
 
 #[tauri::command]
@@ -234,4 +238,73 @@ pub async fn get_debug_info() -> Result<serde_json::Value, String> {
     })
     .await
     .map_err(|e| format!("Task join error: {}", e))
+}
+
+// ---------- Copy songs from the player to the computer ----------
+
+/// Music\Dell DJ Backup (or the home folder if there's no Music folder)
+#[tauri::command]
+pub fn default_backup_folder(app: tauri::AppHandle) -> String {
+    let base = app
+        .path()
+        .audio_dir()
+        .or_else(|_| app.path().home_dir())
+        .unwrap_or_else(|_| std::env::temp_dir());
+    base.join("Dell DJ Backup").display().to_string()
+}
+
+/// Windows' folder picker, opened at `start` (or the nearest folder above it that exists)
+#[tauri::command]
+pub async fn pick_folder(app: tauri::AppHandle, start: Option<String>) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut picker = app.dialog().file().set_title("Choose where to save the songs");
+        if let Some(existing) = start
+            .as_deref()
+            .map(Path::new)
+            .and_then(|dir| dir.ancestors().find(|p| p.is_dir()))
+        {
+            picker = picker.set_directory(existing);
+        }
+        picker
+            .blocking_pick_folder()
+            .and_then(|p| p.into_path().ok())
+            .map(|p| p.display().to_string())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))
+}
+
+#[tauri::command]
+pub async fn start_backup(track_ids: Vec<u32>, dest: String, export_playlists: bool) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let dest = PathBuf::from(dest.trim());
+        if !dest.is_absolute() {
+            return Err("Choose a folder to save the songs in.".to_string());
+        }
+        let (all_tracks, playlists) = DjManager::cached_hardware_library();
+        if all_tracks.is_empty() {
+            return Err("Connect your Dell DJ and wait for its songs to load first.".to_string());
+        }
+        let wanted: std::collections::HashSet<u32> = track_ids.into_iter().collect();
+        let to_copy: Vec<Track> = all_tracks.iter().filter(|t| wanted.contains(&t.id)).cloned().collect();
+        backup::start(to_copy, all_tracks, playlists, dest, export_playlists)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))?
+}
+
+#[tauri::command]
+pub fn get_backup_status() -> BackupStatus {
+    backup::status()
+}
+
+/// Stop after the song being copied (stopping mid-transfer can leave the player stuck)
+#[tauri::command]
+pub fn cancel_backup() {
+    backup::cancel();
+}
+
+#[tauri::command]
+pub fn open_folder(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    app.opener().open_path(path, None::<String>).map_err(|e| e.to_string())
 }

@@ -15,6 +15,8 @@ import {
   groupTracks,
   sortTracksForListing,
   visibleWindow,
+  formatTimeLeft,
+  type BackupStatus,
   type LibraryGroupKey,
   type Track,
   type Playlist,
@@ -88,6 +90,14 @@ async function init() {
   refreshLcd();
   refreshTracks();
   refreshPlaylists();
+
+  // A copy to the computer keeps running if the page reloads: pick its progress back up
+  bridge.getBackupStatus().then(status => {
+    if (status?.running) {
+      backupStatus = status;
+      startBackupPolling();
+    }
+  }).catch(() => {});
 }
 
 function isHardwareActive(): boolean {
@@ -138,6 +148,18 @@ function updateDeviceActivity() {
   } else if (audioLoading) {
     title = `Loading "${audioLoading.title}" from your Dell DJ… ${audioLoading.percent}%`;
     detail = 'Songs are copied to the computer before they play. Ones you\'ve played recently start right away.';
+  } else if (backupStatus?.running) {
+    const b = backupStatus;
+    title = b.cancel_requested
+      ? 'Stopping after this song…'
+      : `Copying songs to your computer… ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`;
+    const parts: string[] = [];
+    if (b.current) parts.push(`${b.current} (${b.current_percent}%)`);
+    if (b.copy_secs > 5 && b.bytes_copied > 0) {
+      const rate = b.bytes_copied / b.copy_secs;
+      parts.push(formatTimeLeft((b.bytes_total - b.bytes_done) / rate));
+    }
+    detail = parts.join(' · ');
   } else if (tracksLoading) {
     title = 'Reading your music library…';
     detail = 'Large libraries can take a minute or two. The player shows "Docked" while it\'s being read.';
@@ -146,9 +168,19 @@ function updateDeviceActivity() {
     detail = 'Almost done.';
   }
   const busy = title !== '';
+  const copying = !!backupStatus?.running && !deviceInfoLoading && !audioLoading;
 
   const banner = document.getElementById('device-activity');
   if (banner) banner.hidden = !busy;
+  const progress = document.getElementById('device-activity-progress');
+  if (progress) progress.hidden = !copying;
+  const fill = document.getElementById('device-activity-progress-fill');
+  if (fill && copying && backupStatus) {
+    const pct = backupStatus.bytes_total > 0 ? (backupStatus.bytes_done / backupStatus.bytes_total) * 100 : 0;
+    fill.style.width = `${Math.min(100, pct)}%`;
+  }
+  const stopBtn = document.getElementById('device-activity-stop');
+  if (stopBtn) stopBtn.hidden = !copying || !!backupStatus?.cancel_requested;
   const titleEl = document.getElementById('device-activity-title');
   if (titleEl && busy) titleEl.textContent = title;
   const detailEl = document.getElementById('device-activity-detail');
@@ -924,7 +956,8 @@ function audioMime(track: Track): string | null {
   switch (track.codec.toUpperCase()) {
     case 'MP3': return 'audio/mpeg';
     case 'WAV': return 'audio/wav';
-    default: return null; // WMA isn't supported by the app's audio engine
+    case 'WMA': return 'audio/wav'; // the app's audio engine can't play WMA, so the backend converts it to WAV
+    default: return null;
   }
 }
 
@@ -1076,11 +1109,190 @@ async function playFromQueue(queue: Track[], index: number) {
   if (index !== -1) await playFromQueue(queue, index);
 };
 
+// ---------- Copy songs from the player to a folder on the computer ----------
+let backupStatus: BackupStatus | null = null;
+let backupPollTimer: ReturnType<typeof setInterval> | null = null;
+const BACKUP_DEST_KEY = 'dellDj.backupDest';
+
+function plural(n: number, word: string): string {
+  return `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+}
+
+function totalSize(tracks: Track[]): number {
+  return tracks.reduce((sum, t) => sum + (t.filesize_bytes || 0), 0);
+}
+
+/** e.g. 'Artist "Muse"', 'All tracks matching "live"' */
+function describeCurrentView(): string {
+  const query = ((document.getElementById('track-search-input') as HTMLInputElement)?.value || '').trim();
+  let view = 'All tracks';
+  if (browseKey !== 'all' && browseSelection !== null) {
+    const kind = { artist: 'Artist', album: 'Album', genre: 'Genre', playlist: 'Playlist' }[browseKey];
+    const label = browseKey === 'playlist'
+      ? currentPlaylists.find(p => String(p.id) === browseSelection)?.name ?? browseSelection
+      : browseSelection;
+    view = `${kind} "${label}"`;
+  } else if (browseKey === 'playlist') {
+    view = 'Songs in any playlist';
+  }
+  return query ? `${view} matching "${query}"` : view;
+}
+
+async function openBackupDialog() {
+  if (!isHardwareActive()) {
+    showToast('Connect your Dell DJ to copy songs from it.', 'info');
+    return;
+  }
+  if (tracksLoading || currentTracks.length === 0) {
+    showToast("Wait for the player's songs to finish loading first.", 'info');
+    return;
+  }
+  if (backupStatus?.running) {
+    showToast('A copy is already running; its progress is shown at the top.', 'info');
+    return;
+  }
+
+  const modal = document.getElementById('backup-modal');
+  const viewRadio = document.querySelector<HTMLInputElement>('input[name="backup-scope"][value="view"]');
+  const allRadio = document.querySelector<HTMLInputElement>('input[name="backup-scope"][value="all"]');
+  const viewLabel = document.getElementById('backup-scope-view');
+  const allLabel = document.getElementById('backup-scope-all');
+  const destInput = document.getElementById('backup-dest-input') as HTMLInputElement | null;
+  if (!modal || !viewRadio || !allRadio || !destInput) return;
+
+  const shown = lastRenderedTracks;
+  if (viewLabel) {
+    viewLabel.textContent = shown.length > 0
+      ? `${describeCurrentView()}: ${plural(shown.length, 'song')}, ${formatBytes(totalSize(shown))}`
+      : 'Nothing is shown in the track list right now';
+  }
+  if (allLabel) allLabel.textContent = `${plural(currentTracks.length, 'song')}, ${formatBytes(totalSize(currentTracks))}`;
+  viewRadio.disabled = shown.length === 0;
+  if (shown.length === 0) allRadio.checked = true;
+
+  if (!destInput.value.trim()) {
+    destInput.value = localStorage.getItem(BACKUP_DEST_KEY) || (await bridge.defaultBackupFolder());
+  }
+  modal.style.display = 'flex';
+  document.getElementById('backup-start')?.focus();
+}
+
+function closeBackupDialog() {
+  const modal = document.getElementById('backup-modal');
+  if (modal) modal.style.display = 'none';
+}
+
+function setupBackupDialog() {
+  document.getElementById('btn-copy-to-computer')?.addEventListener('click', () => openBackupDialog());
+  document.getElementById('backup-close')?.addEventListener('click', closeBackupDialog);
+  document.getElementById('backup-cancel')?.addEventListener('click', closeBackupDialog);
+  document.getElementById('backup-modal')?.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeBackupDialog();
+  });
+
+  document.getElementById('backup-browse')?.addEventListener('click', async () => {
+    const destInput = document.getElementById('backup-dest-input') as HTMLInputElement | null;
+    try {
+      const picked = await bridge.pickFolder(destInput?.value.trim());
+      if (picked && destInput) destInput.value = picked;
+    } catch (err) {
+      showToast(`Couldn't open the folder picker: ${err}`, 'error');
+    }
+  });
+
+  document.getElementById('backup-start')?.addEventListener('click', async () => {
+    const destInput = document.getElementById('backup-dest-input') as HTMLInputElement | null;
+    const dest = destInput?.value.trim() ?? '';
+    if (!dest) {
+      showToast('Choose a folder to save the songs in.', 'info');
+      return;
+    }
+    const scope = document.querySelector<HTMLInputElement>('input[name="backup-scope"]:checked')?.value;
+    const tracks = scope === 'all' ? currentTracks : lastRenderedTracks;
+    const exportPlaylists = (document.getElementById('backup-playlists') as HTMLInputElement | null)?.checked ?? true;
+    try {
+      await bridge.startBackup(tracks.map(t => t.id), dest, exportPlaylists);
+      localStorage.setItem(BACKUP_DEST_KEY, dest);
+      closeBackupDialog();
+      startBackupPolling();
+    } catch (err) {
+      showToast(`${err}`, 'error', 8000);
+    }
+  });
+
+  document.getElementById('device-activity-stop')?.addEventListener('click', async () => {
+    await bridge.cancelBackup();
+    pollBackup();
+  });
+}
+
+function startBackupPolling() {
+  if (backupPollTimer) return;
+  pollBackup();
+  backupPollTimer = setInterval(pollBackup, 1000);
+}
+
+async function pollBackup() {
+  let status: BackupStatus | null = null;
+  try {
+    status = await bridge.getBackupStatus();
+  } catch {
+    return;
+  }
+  if (!status) return;
+  backupStatus = status;
+  updateDeviceActivity();
+  if (!status.running && backupPollTimer) {
+    clearInterval(backupPollTimer);
+    backupPollTimer = null;
+    await showBackupSummary(status);
+  }
+}
+
+async function showBackupSummary(b: BackupStatus) {
+  const lines: string[] = [];
+  lines.push(b.copied > 0
+    ? `Copied ${plural(b.copied, 'song')} to ${b.dest}.`
+    : `No new songs were copied to ${b.dest}.`);
+  if (b.skipped > 0) lines.push(`${plural(b.skipped, 'song')} ${b.skipped === 1 ? 'was' : 'were'} already there.`);
+  if (b.playlists_written > 0) lines.push(`Saved ${plural(b.playlists_written, 'playlist')}.`);
+  if (b.drm_protected > 0) {
+    lines.push('', `${plural(b.drm_protected, 'WMA song')} ${b.drm_protected === 1 ? 'is' : 'are'} copy-protected (DRM), like songs bought from online stores at the time. ${b.drm_protected === 1 ? "It was" : "They were"} saved, but probably won't play anywhere except the Dell DJ.`);
+  }
+  if (b.failed.length > 0) {
+    lines.push('', `${plural(b.failed.length, 'song')} couldn't be copied:`);
+    b.failed.slice(0, 5).forEach(f => lines.push(`• ${f.title}: ${f.error}`));
+    if (b.failed.length > 5) lines.push(`…and ${b.failed.length - 5} more (see Logs).`);
+  }
+  if (b.stopped_reason) lines.push('', b.stopped_reason);
+  else if (b.cancelled) lines.push('', 'Start the copy again any time to pick up where it stopped.');
+
+  const title = b.stopped_reason ? 'Copy interrupted' : b.cancelled ? 'Copy stopped' : 'Copy finished';
+  backupStatus = null;
+  updateDeviceActivity();
+  const open = await confirmDialog({
+    title,
+    message: lines.join('\n'),
+    confirmLabel: 'Open folder',
+    confirmClass: 'btn-primary',
+    cancelLabel: 'Close',
+  });
+  if (open) {
+    bridge.openFolder(b.dest).catch(err => showToast(`Couldn't open the folder: ${err}`, 'error'));
+  }
+}
+
 /**
  * In-app confirmation dialog. Cancel has focus, so Enter or Esc never confirms by accident;
  * clicking outside the dialog also cancels. Resolves true only for the confirm button.
  */
-function confirmDialog(opts: { title: string; message: string; confirmLabel: string }): Promise<boolean> {
+function confirmDialog(opts: {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  confirmClass?: string; // default 'btn-danger'
+  cancelLabel?: string; // default 'Cancel'
+}): Promise<boolean> {
   const modal = document.getElementById('confirm-modal');
   const titleEl = document.getElementById('confirm-title');
   const messageEl = document.getElementById('confirm-message');
@@ -1093,6 +1305,8 @@ function confirmDialog(opts: { title: string; message: string; confirmLabel: str
   titleEl.textContent = opts.title;
   messageEl.textContent = opts.message;
   okBtn.textContent = opts.confirmLabel;
+  okBtn.className = `btn ${opts.confirmClass ?? 'btn-danger'}`;
+  cancelBtn.textContent = opts.cancelLabel ?? 'Cancel';
   const previousFocus = document.activeElement as HTMLElement | null;
   modal.style.display = 'flex';
   cancelBtn.focus();
@@ -1251,6 +1465,7 @@ function setupEventListeners() {
   });
 
   setupLibraryBrowser();
+  setupBackupDialog();
 
   // Hardware Physical Buttons
   document.getElementById('hw-btn-play')?.addEventListener('click', async () => {

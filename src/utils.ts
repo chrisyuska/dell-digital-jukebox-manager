@@ -54,6 +54,28 @@ export interface LcdDisplayState {
   menu_items: string[];
 }
 
+/** Progress of copying songs from the player to the computer (mirrors the Rust BackupStatus) */
+export interface BackupStatus {
+  running: boolean;
+  dest: string;
+  total: number;
+  done: number;
+  copied: number;
+  skipped: number;
+  failed: { title: string; error: string }[];
+  current: string | null;
+  current_percent: number;
+  bytes_total: number;
+  bytes_done: number;
+  bytes_copied: number;
+  copy_secs: number;
+  cancel_requested: boolean;
+  cancelled: boolean;
+  stopped_reason: string | null;
+  playlists_written: number;
+  drm_protected: number;
+}
+
 export interface DriverStatus {
   os: string;
   driver_installed: boolean;
@@ -134,6 +156,17 @@ export function filterTracks(tracks: Track[], query: string): Track[] {
       t.artist.toLowerCase().includes(q) ||
       t.album.toLowerCase().includes(q)
   );
+}
+
+/** "about 1 hr 20 min left", "about 5 min left", "less than a minute left" */
+export function formatTimeLeft(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '';
+  if (seconds < 60) return 'less than a minute left';
+  const mins = Math.round(seconds / 60);
+  if (mins < 60) return `about ${mins} min left`;
+  const hrs = Math.floor(mins / 60);
+  const rest = mins % 60;
+  return rest === 0 ? `about ${hrs} hr left` : `about ${hrs} hr ${rest} min left`;
 }
 
 /** Fields the library can be browsed by */

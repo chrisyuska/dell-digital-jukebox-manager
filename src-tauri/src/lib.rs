@@ -35,6 +35,7 @@ fn size_main_window(window: &tauri::WebviewWindow) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // Every window starts hidden ("visible": false), so each must be shown here
             for window in app.webview_windows().values() {
@@ -59,7 +60,13 @@ pub fn run() {
             install_system_driver,
             get_debug_info,
             get_track_audio,
-            get_track_audio_progress
+            get_track_audio_progress,
+            default_backup_folder,
+            pick_folder,
+            start_backup,
+            get_backup_status,
+            cancel_backup,
+            open_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dell DJ Manager application");

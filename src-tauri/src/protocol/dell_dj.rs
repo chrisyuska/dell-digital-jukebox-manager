@@ -401,9 +401,12 @@ impl DjManager {
         let ext = match track.codec.to_uppercase().as_str() {
             "MP3" => "mp3",
             "WAV" => "wav",
+            // Converted to WAV below with Windows' own decoder
+            "WMA" if crate::protocol::wma::CAN_DECODE => "wma",
+            "WMA" => return Err(crate::protocol::wma::CANT_DECODE_HERE.to_string()),
             other => {
                 return Err(format!(
-                    "{} tracks can't be played on the computer; only MP3 and WAV can.",
+                    "{} tracks can't be played on the computer; only MP3, WMA and WAV can.",
                     other
                 ))
             }
@@ -419,48 +422,94 @@ impl DjManager {
             && std::fs::metadata(&final_path).map(|m| m.len() == size).unwrap_or(false);
         if !cached_ok {
             let part_path = final_path.with_extension("part");
-            let _ = std::fs::remove_file(&part_path);
-            let part_str = part_path
-                .to_str()
-                .ok_or_else(|| "The audio cache path isn't valid text.".to_string())?
-                .to_string();
-
             AUDIO_PROGRESS.store(0, Ordering::SeqCst);
-            let on_stdout: Box<dyn FnMut(&str) + Send> = Box::new(|chunk: &str| {
-                if let Some(pct) = Self::parse_gettr_progress(chunk) {
-                    AUDIO_PROGRESS.store(pct, Ordering::SeqCst);
-                }
-            });
-
-            // Allow 30s plus ~150 KB/s of transfer; a stalled copy wedges like any other njb call
-            let timeout = Duration::from_secs(30 + size / 150_000);
-            let id_str = track_id.to_string();
-            let size_str = size.to_string();
-            let mut args: Vec<&str> = Vec::new();
-            if size > 0 {
-                // Passing the size skips gettr's scan of the whole library
-                args.extend(["-s", size_str.as_str()]);
-            }
-            args.extend([id_str.as_str(), part_str.as_str()]);
-
-            let output = Self::run_njb_with("njb-gettr", &args, timeout, Some(on_stdout), None)
-                .ok_or_else(|| "Couldn't copy the track from the Dell DJ (see Logs).".to_string())?;
-
-            // gettr exits 0 even when the copy fails, so check what actually landed on disk
-            let got = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
-            if got == 0 || (size > 0 && got != size) {
-                let _ = std::fs::remove_file(&part_path);
-                let err = String::from_utf8_lossy(&output.stderr);
-                let reason = err.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("incomplete copy");
-                return Err(format!("Couldn't copy the track from the Dell DJ: {}", reason));
-            }
+            Self::copy_track_off_device(
+                &track,
+                &part_path,
+                Box::new(|pct| AUDIO_PROGRESS.store(pct, Ordering::SeqCst)),
+            )?;
             std::fs::rename(&part_path, &final_path)
                 .map_err(|e| format!("Couldn't save the copied track: {}", e))?;
             Self::prune_audio_cache(&cache_dir);
         }
 
+        let bytes = if ext == "wma" {
+            // The cache keeps the small WMA; it's decoded (a second or so) each time it plays
+            if crate::protocol::wma::file_is_drm_protected(&final_path) {
+                return Err(
+                    "it's copy-protected (DRM), like songs bought from online stores at the time, so it can only play on the Dell DJ itself."
+                        .to_string(),
+                );
+            }
+            crate::protocol::wma::decode_to_wav(&final_path)?
+        } else {
+            std::fs::read(&final_path).map_err(|e| format!("Couldn't read the copied track: {}", e))?
+        };
         AUDIO_PROGRESS.store(100, Ordering::SeqCst);
-        std::fs::read(&final_path).map_err(|e| format!("Couldn't read the copied track: {}", e))
+        Ok(bytes)
+    }
+
+    /// Copy a track's file off the device to `out` with njb-gettr, reporting percent done.
+    ///
+    /// libnjb opens `out` with the ANSI `open()`, so on Windows it must be a plain path (the temp
+    /// folder); callers move the file to its real destination afterwards with Unicode-safe calls.
+    pub fn copy_track_off_device(
+        track: &Track,
+        out: &Path,
+        mut on_percent: Box<dyn FnMut(u8) + Send>,
+    ) -> Result<(), String> {
+        let _ = std::fs::remove_file(out);
+        let out_str = out
+            .to_str()
+            .ok_or_else(|| "The temporary copy path isn't valid text.".to_string())?
+            .to_string();
+
+        let on_stdout: Box<dyn FnMut(&str) + Send> = Box::new(move |chunk: &str| {
+            if let Some(pct) = Self::parse_gettr_progress(chunk) {
+                on_percent(pct);
+            }
+        });
+
+        // Allow 30s plus ~150 KB/s of transfer; a stalled copy wedges like any other njb call
+        let size = track.filesize_bytes;
+        let timeout = Duration::from_secs(30 + size / 150_000);
+        let id_str = track.id.to_string();
+        let size_str = size.to_string();
+        let mut args: Vec<&str> = Vec::new();
+        if size > 0 {
+            // Passing the size skips gettr's scan of the whole library
+            args.extend(["-s", size_str.as_str()]);
+        }
+        args.extend([id_str.as_str(), out_str.as_str()]);
+
+        let output = Self::run_njb_with("njb-gettr", &args, timeout, Some(on_stdout), None).ok_or_else(|| {
+            if NJB_WEDGED.load(Ordering::SeqCst) {
+                "The Dell DJ stopped responding.".to_string()
+            } else {
+                "Couldn't copy the track from the Dell DJ (see Logs).".to_string()
+            }
+        })?;
+
+        // gettr exits 0 even when the copy fails, so check what actually landed on disk
+        let got = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
+        if got == 0 || (size > 0 && got != size) {
+            let _ = std::fs::remove_file(out);
+            let err = String::from_utf8_lossy(&output.stderr);
+            let reason = err.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("incomplete copy");
+            return Err(format!("Couldn't copy the track from the Dell DJ: {}", reason));
+        }
+        Ok(())
+    }
+
+    /// Tracks and playlists as last read from the connected device
+    pub fn cached_hardware_library() -> (Vec<Track>, Vec<Playlist>) {
+        let cache = HARDWARE_CACHE.lock().unwrap();
+        (cache.tracks.clone(), cache.playlists.clone())
+    }
+
+    /// True once a device command has hung (cleared when the device is reconnected)
+    pub fn is_device_wedged() -> bool {
+        NJB_WEDGED.load(Ordering::SeqCst)
     }
 
     /// Latest percentage in a chunk of gettr output, which prints

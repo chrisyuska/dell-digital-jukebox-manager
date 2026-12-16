@@ -1991,3 +1991,95 @@ span.is-loading {
   justify-content: flex-end;
   gap: 10px;
 }
+
+/* Progress bar + Stop button in the activity banner (copying songs) */
+.activity-progress {
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: rgba(56, 189, 248, 0.2);
+  overflow: hidden;
+}
+
+.activity-progress[hidden],
+#device-activity-stop[hidden] {
+  display: none;
+}
+
+.activity-progress-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent-cyan);
+  transition: width 0.4s ease;
+}
+
+/* Copy-to-computer dialog */
+.backup-card {
+  max-width: 560px;
+}
+
+.backup-scope {
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.backup-scope legend {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.backup-radio {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.backup-radio:has(input:checked) {
+  border-color: var(--accent-blue);
+  background: rgba(0, 118, 206, 0.12);
+}
+
+.backup-radio input {
+  margin-top: 3px;
+}
+
+.backup-sub {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.backup-dest {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.backup-dest-row {
+  display: flex;
+  gap: 8px;
+}
+
+.backup-dest-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.backup-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.backup-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}

@@ -17,6 +17,7 @@ import {
   sortTracksForListing,
   groupTracks,
   visibleWindow,
+  formatTimeLeft,
 } from '../../dist-test/utils.js';
 
 test('formatDuration formats seconds correctly', () => {
@@ -341,4 +342,13 @@ test('visibleWindow keeps the selection in view', () => {
   assert.deepEqual(visibleWindow(100, 50, 5), { start: 48, end: 53 });
   assert.deepEqual(visibleWindow(100, 99, 5), { start: 95, end: 100 });
   assert.deepEqual(visibleWindow(100, 500, 5), { start: 95, end: 100 });
+});
+
+test('formatTimeLeft rounds to friendly units', () => {
+  assert.equal(formatTimeLeft(30), 'less than a minute left');
+  assert.equal(formatTimeLeft(5 * 60 + 10), 'about 5 min left');
+  assert.equal(formatTimeLeft(60 * 60), 'about 1 hr left');
+  assert.equal(formatTimeLeft(80 * 60), 'about 1 hr 20 min left');
+  assert.equal(formatTimeLeft(-1), '');
+  assert.equal(formatTimeLeft(Infinity), '');
 });

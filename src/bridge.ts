@@ -1,5 +1,5 @@
 // Dell Digital Jukebox Manager - Backend Bridge
-import type { DeviceStatus, DriverStatus, LcdDisplayState, Playlist, Track } from './utils';
+import type { BackupStatus, DeviceStatus, DriverStatus, LcdDisplayState, Playlist, Track } from './utils';
 
 export class BackendBridge {
   public isTauri: boolean;
@@ -141,6 +141,49 @@ export class BackendBridge {
       return (globalThis as any).window.__TAURI__.core.invoke('get_track_audio', { trackId });
     }
     throw new Error('Playing device tracks needs the desktop app');
+  }
+
+  // ---------- Copying songs from the player to the computer (desktop app only) ----------
+
+  async defaultBackupFolder(): Promise<string> {
+    if (this.isTauri) {
+      return (globalThis as any).window.__TAURI__.core.invoke('default_backup_folder', {});
+    }
+    return '';
+  }
+
+  /** Opens the system folder picker; resolves null if cancelled */
+  async pickFolder(start?: string): Promise<string | null> {
+    if (this.isTauri) {
+      return (globalThis as any).window.__TAURI__.core.invoke('pick_folder', { start: start || null });
+    }
+    return null;
+  }
+
+  async startBackup(trackIds: number[], dest: string, exportPlaylists: boolean): Promise<void> {
+    if (this.isTauri) {
+      return (globalThis as any).window.__TAURI__.core.invoke('start_backup', { trackIds, dest, exportPlaylists });
+    }
+    throw new Error('Copying songs needs the desktop app');
+  }
+
+  async getBackupStatus(): Promise<BackupStatus | null> {
+    if (this.isTauri) {
+      return (globalThis as any).window.__TAURI__.core.invoke('get_backup_status', {});
+    }
+    return null;
+  }
+
+  async cancelBackup(): Promise<void> {
+    if (this.isTauri) {
+      return (globalThis as any).window.__TAURI__.core.invoke('cancel_backup', {});
+    }
+  }
+
+  async openFolder(path: string): Promise<void> {
+    if (this.isTauri) {
+      return (globalThis as any).window.__TAURI__.core.invoke('open_folder', { path });
+    }
   }
 
   /** Percent (0-100) of the current track copy */

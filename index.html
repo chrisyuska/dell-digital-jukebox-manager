@@ -225,8 +225,12 @@
             <div class="activity-text">
               <strong id="device-activity-title">Connecting to your Dell DJ…</strong>
               <span id="device-activity-detail"></span>
+              <div class="activity-progress" id="device-activity-progress" hidden>
+                <div class="activity-progress-fill" id="device-activity-progress-fill"></div>
+              </div>
             </div>
             <span class="activity-elapsed" id="device-activity-elapsed"></span>
+            <button type="button" class="btn btn-secondary btn-xs" id="device-activity-stop" hidden>Stop</button>
           </div>
 
           <!-- Storage Bar Card -->
@@ -268,6 +272,9 @@
                 <div class="table-actions">
                   <button class="btn btn-secondary btn-sm" id="btn-refresh-tracks" title="Reload tracks from Dell DJ">
                     🔄 Refresh
+                  </button>
+                  <button class="btn btn-secondary btn-sm" id="btn-copy-to-computer" title="Copy songs from the Dell DJ to a folder on this computer">
+                    ⬇ Copy to Computer
                   </button>
                   <button class="btn btn-primary btn-sm" id="btn-quick-add">
                     + Add Tracks
@@ -420,6 +427,48 @@ sudo udevadm control --reload-rules && sudo udevadm trigger</pre>
               <div class="code-box">
                 <pre>drivers\wdi-simple.exe -n "Dell Digital Jukebox" -m "Dell" -v 0x413C -p 0x4500 -t 0</pre>
               </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Copy songs from the player to the computer -->
+      <div class="modal-backdrop" id="backup-modal" style="display: none;">
+        <div class="modal-card backup-card" role="dialog" aria-modal="true" aria-labelledby="backup-title">
+          <div class="modal-header">
+            <h3 id="backup-title">Copy songs to your computer</h3>
+            <button type="button" class="modal-close" id="backup-close" aria-label="Close">&times;</button>
+          </div>
+          <div class="modal-body">
+            <fieldset class="backup-scope">
+              <legend>What to copy</legend>
+              <label class="backup-radio">
+                <input type="radio" name="backup-scope" value="view" checked />
+                <span><strong>What's shown in the track list</strong><br /><span class="backup-sub" id="backup-scope-view"></span></span>
+              </label>
+              <label class="backup-radio">
+                <input type="radio" name="backup-scope" value="all" />
+                <span><strong>Everything on the player</strong><br /><span class="backup-sub" id="backup-scope-all"></span></span>
+              </label>
+            </fieldset>
+
+            <div class="backup-dest">
+              <label for="backup-dest-input"><strong>Save to</strong></label>
+              <div class="backup-dest-row">
+                <input type="text" id="backup-dest-input" class="input-lg" spellcheck="false" />
+                <button type="button" class="btn btn-secondary" id="backup-browse">Choose…</button>
+              </div>
+              <p class="backup-hint">Songs are saved as Artist\Album\01 - Title. Ones already copied to this folder are skipped, so you can stop and pick up again later.</p>
+            </div>
+
+            <label class="backup-check">
+              <input type="checkbox" id="backup-playlists" checked />
+              Also save the player's playlists (.m3u8 files)
+            </label>
+
+            <div class="confirm-actions">
+              <button type="button" class="btn btn-secondary" id="backup-cancel">Cancel</button>
+              <button type="button" class="btn btn-primary" id="backup-start">Start copying</button>
             </div>
           </div>
         </div>

@@ -12,6 +12,8 @@ A modern, cross-platform music manager for the original Dell Digital Jukebox (De
 - **Playlist Editor**: Create, view, and delete playlists stored on the player
 - **Owner Name Editor**: Change the owner name stored in the Dell DJ's EEPROM and displayed on the boot screen
 - **Folder Auto-Sync**: Sync a local folder of music with one click
+- **Copy to Computer**: Back up the player's songs into `Artist/Album/NN - Title` folders, with tags and playlists; stops and resumes where it left off
+- **Play on Computer**: Play the player's songs through the computer's speakers (MP3, WAV, and WMA on Windows)
 
 ---
 

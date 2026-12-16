@@ -1,6 +1,8 @@
 pub mod dell_dj;
+pub mod backup;
 pub mod driver_detector;
 pub mod simulator;
+pub mod wma;
 
 /// Creates a `std::process::Command` that suppresses console windows on Windows
 /// (`CREATE_NO_WINDOW = 0x08000000`).
