@@ -4,10 +4,20 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag (optional, e.g. v1.0.0; defaults to v__VERSION__ from tauri.conf.json)'
+        description: 'Release tag (optional, e.g. v0.1.21; defaults to v__VERSION__ from tauri.conf.json)'
         required: false
         default: ''
         type: string
+      target_platform:
+        description: 'Target platform to build'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - 'all'
+          - 'windows'
+          - 'linux'
+          - 'macos'
       draft:
         description: 'Create Draft Release'
         required: false
@@ -33,20 +43,24 @@ jobs:
         include:
           # Windows x64: Builds NSIS (.exe) and MSI (.msi) installers
           - platform: 'windows-2022'
+            target: 'windows'
             name: 'windows-x64'
             args: '--bundles msi,nsis'
 
           # Debian / Ubuntu Linux x64: Builds Debian (.deb) and AppImage (.AppImage)
           - platform: 'ubuntu-22.04'
+            target: 'linux'
             name: 'linux-x64'
             args: '--bundles deb,appimage'
 
           # macOS Universal: Builds DMG for both Apple Silicon (ARM64) and Intel (x86_64)
           - platform: 'macos-latest'
+            target: 'macos'
             name: 'macos-universal'
             args: '--target universal-apple-darwin --bundles dmg'
 
     runs-on: ${{ matrix.platform }}
+    if: inputs.target_platform == null || inputs.target_platform == 'all' || inputs.target_platform == matrix.target
 
     steps:
       - name: Checkout repository
