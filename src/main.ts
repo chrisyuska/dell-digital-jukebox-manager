@@ -109,6 +109,10 @@ async function init() {
     return;
   }
   setupEventListeners();
+  bridge.getAppVersion().then(version => {
+    const el = document.getElementById('app-version');
+    if (el) el.textContent = `v${version}`;
+  }).catch(() => {});
   // Status returns quickly (device info is read in the background), so we know right away
   // whether hardware is attached and can show loading placeholders for everything read over USB.
   await refreshDeviceStatus();

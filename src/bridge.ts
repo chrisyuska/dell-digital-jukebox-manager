@@ -82,6 +82,10 @@ export class BackendBridge {
     return this.call('install_system_driver');
   }
 
+  getAppVersion(): Promise<string> {
+    return this.call('get_app_version');
+  }
+
   getDebugInfo(): Promise<DebugInfo> {
     return this.call('get_debug_info');
   }

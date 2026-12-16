@@ -133,6 +133,12 @@ pub fn generate_udev_rules() -> String {
     UDEV_RULES.to_string()
 }
 
+/// The app's version, as built (the release workflow sets it from the release tag)
+#[tauri::command]
+pub fn get_app_version(app: tauri::AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
 #[tauri::command]
 pub async fn get_debug_info() -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(|| {

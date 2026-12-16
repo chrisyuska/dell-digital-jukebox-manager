@@ -124,6 +124,13 @@ body {
   letter-spacing: 0.2px;
 }
 
+.app-version {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  letter-spacing: 0;
+}
+
 .gen-badge {
   font-size: 11px;
   color: var(--accent-cyan);

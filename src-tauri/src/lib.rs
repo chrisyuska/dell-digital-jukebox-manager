@@ -57,6 +57,7 @@ pub fn run() {
             generate_udev_rules,
             check_driver_status,
             install_system_driver,
+            get_app_version,
             get_debug_info,
             get_track_audio,
             get_track_audio_progress,
