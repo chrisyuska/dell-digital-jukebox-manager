@@ -1076,21 +1076,111 @@ async function playFromQueue(queue: Track[], index: number) {
   if (index !== -1) await playFromQueue(queue, index);
 };
 
+/**
+ * In-app confirmation dialog. Cancel has focus, so Enter or Esc never confirms by accident;
+ * clicking outside the dialog also cancels. Resolves true only for the confirm button.
+ */
+function confirmDialog(opts: { title: string; message: string; confirmLabel: string }): Promise<boolean> {
+  const modal = document.getElementById('confirm-modal');
+  const titleEl = document.getElementById('confirm-title');
+  const messageEl = document.getElementById('confirm-message');
+  const okBtn = document.getElementById('confirm-ok') as HTMLButtonElement | null;
+  const cancelBtn = document.getElementById('confirm-cancel') as HTMLButtonElement | null;
+  if (!modal || !titleEl || !messageEl || !okBtn || !cancelBtn) {
+    return Promise.resolve(false);
+  }
+
+  titleEl.textContent = opts.title;
+  messageEl.textContent = opts.message;
+  okBtn.textContent = opts.confirmLabel;
+  const previousFocus = document.activeElement as HTMLElement | null;
+  modal.style.display = 'flex';
+  cancelBtn.focus();
+
+  return new Promise(resolve => {
+    const finish = (result: boolean) => {
+      modal.style.display = 'none';
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      modal.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKey, true);
+      previousFocus?.focus?.();
+      resolve(result);
+    };
+    const onOk = () => finish(true);
+    const onCancel = () => finish(false);
+    const onBackdrop = (e: MouseEvent) => {
+      if (e.target === modal) finish(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      } else if (e.key === 'Tab') {
+        // Keep focus inside the dialog
+        e.preventDefault();
+        (document.activeElement === cancelBtn ? okBtn : cancelBtn).focus();
+      }
+    };
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    modal.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKey, true);
+  });
+}
+
 (window as any).deleteTrackPrompt = async (trackId: number) => {
-  const title = currentTracks.find(t => t.id === trackId)?.title ?? 'this track';
-  if (confirm(`Are you sure you want to delete "${title}" from your Dell Digital Jukebox?`)) {
+  const track = currentTracks.find(t => t.id === trackId);
+  const name = track ? `"${track.title}"${track.artist ? ` by ${track.artist}` : ''}` : 'this track';
+  const onDevice = isHardwareActive();
+  const confirmed = await confirmDialog({
+    title: onDevice ? 'Delete from your Dell DJ?' : 'Delete from the simulated player?',
+    message: onDevice
+      ? `${name} will be permanently removed from the player's hard drive.\n\nThis can't be undone, and the player has no trash to restore it from.`
+      : `${name} will be removed from the simulated Dell DJ.`,
+    confirmLabel: 'Delete track',
+  });
+  if (confirmed) {
     try {
       await bridge.deleteTrack(trackId);
-      await refreshTracks();
+      if (onDevice) {
+        // Drop it locally rather than re-reading the whole library from the device
+        const playingId = activeTrack()?.id;
+        currentTracks = currentTracks.filter(t => t.id !== trackId);
+        if (playQueue) {
+          playQueue = playQueue.filter(t => t.id !== trackId);
+          if (playQueue.length === 0) playQueue = null;
+        }
+        const queue = queueTracks();
+        const idx = playingId === undefined ? -1 : queue.findIndex(t => t.id === playingId);
+        activeTrackIndex = idx !== -1 ? idx : Math.min(activeTrackIndex, Math.max(queue.length - 1, 0));
+        renderTracksTable();
+        renderLibraryBrowser();
+        setCountLoading('tab-tracks-count', false, currentTracks.length);
+        updateStorageBar();
+      } else {
+        await refreshTracks();
+      }
       await refreshDeviceStatus();
+      showToast(`Deleted ${name}.`, 'success', 3000);
     } catch (err) {
-      showToast(`Failed to delete track: ${err}`, 'error');
+      showToast(`${err}`, 'error', 8000);
     }
   }
 };
 
 (window as any).deletePlaylistPrompt = async (playlistId: number) => {
-  if (confirm('Delete this playlist from Dell DJ?')) {
+  const playlist = currentPlaylists.find(p => p.id === playlistId);
+  const name = playlist ? `"${playlist.name}"` : 'This playlist';
+  const onDevice = isHardwareActive();
+  const confirmed = await confirmDialog({
+    title: onDevice ? 'Delete playlist from your Dell DJ?' : 'Delete playlist?',
+    message: onDevice
+      ? `The playlist ${name} will be permanently removed from the player. The songs in it stay on the player.\n\nThis can't be undone.`
+      : `The playlist ${name} will be removed from the simulated Dell DJ. The songs in it stay.`,
+    confirmLabel: 'Delete playlist',
+  });
+  if (confirmed) {
     try {
       await bridge.deletePlaylist(playlistId);
       await refreshPlaylists();

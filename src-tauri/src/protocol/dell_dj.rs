@@ -250,16 +250,26 @@ impl DjManager {
     /// Run a command, capturing its output, and kill it if it runs past `timeout`.
     /// Returns Ok(None) on timeout.
     /// `on_stdout` sees stdout as it arrives (for progress output); the full output is still returned.
+    /// `stdin_text`, if given, is written to the child's stdin (for tools that prompt, like setowner).
     fn output_with_timeout(
         mut cmd: std::process::Command,
         timeout: Duration,
         mut on_stdout: Option<Box<dyn FnMut(&str) + Send>>,
+        stdin_text: Option<String>,
     ) -> std::io::Result<Option<std::process::Output>> {
-        use std::io::Read;
+        use std::io::{Read, Write};
         use std::process::Stdio;
 
-        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let stdin_mode = if stdin_text.is_some() { Stdio::piped() } else { Stdio::null() };
+        cmd.stdin(stdin_mode).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn()?;
+
+        // Write on a thread and close the pipe, so a child that never reads can't block us
+        if let (Some(text), Some(mut stdin)) = (stdin_text, child.stdin.take()) {
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(text.as_bytes());
+            });
+        }
 
         // Drain both pipes on their own threads so a chatty child can't block on a full pipe
         let mut stdout = child.stdout.take();
@@ -312,15 +322,16 @@ impl DjManager {
 
     /// Run an njb command with NJB_MUTEX held and UTF-8 environment variable set
     fn run_njb(program: &str, args: &[&str]) -> Option<std::process::Output> {
-        Self::run_njb_with(program, args, Self::njb_timeout(program), None)
+        Self::run_njb_with(program, args, Self::njb_timeout(program), None, None)
     }
 
-    /// `run_njb` with an explicit timeout and an optional stdout callback
+    /// `run_njb` with an explicit timeout, an optional stdout callback and optional stdin text
     fn run_njb_with(
         program: &str,
         args: &[&str],
         timeout: Duration,
         on_stdout: Option<Box<dyn FnMut(&str) + Send>>,
+        stdin_text: Option<String>,
     ) -> Option<std::process::Output> {
         let tool_path = Self::resolve_njb_tool(program)?;
         let _guard = NJB_MUTEX.lock().unwrap();
@@ -339,7 +350,7 @@ impl DjManager {
         for arg in args {
             cmd.arg(arg);
         }
-        match Self::output_with_timeout(cmd, timeout, on_stdout) {
+        match Self::output_with_timeout(cmd, timeout, on_stdout, stdin_text) {
             Ok(None) => {
                 NJB_WEDGED.store(true, Ordering::SeqCst);
                 log_debug(format!(
@@ -432,7 +443,7 @@ impl DjManager {
             }
             args.extend([id_str.as_str(), part_str.as_str()]);
 
-            let output = Self::run_njb_with("njb-gettr", &args, timeout, Some(on_stdout))
+            let output = Self::run_njb_with("njb-gettr", &args, timeout, Some(on_stdout), None)
                 .ok_or_else(|| "Couldn't copy the track from the Dell DJ (see Logs).".to_string())?;
 
             // gettr exits 0 even when the copy fails, so check what actually landed on disk
@@ -482,6 +493,54 @@ impl DjManager {
         for (_, path) in files.into_iter().skip(AUDIO_CACHE_KEEP) {
             let _ = std::fs::remove_file(path);
         }
+    }
+
+    /// Run a helper that changes the device (upload, delete, owner, playlists).
+    ///
+    /// libnjb's sample tools often exit 0 even when the device refused the change, and report the
+    /// failure only on stderr (deltr, pl and sendtr all do), so any stderr output counts as failure.
+    fn run_njb_write(
+        program: &str,
+        args: &[&str],
+        timeout: Duration,
+        stdin_text: Option<String>,
+    ) -> Result<std::process::Output, String> {
+        if Self::resolve_njb_tool(program).is_none() {
+            return Err(format!("{} wasn't found in the app's install folder. Try reinstalling.", program));
+        }
+        if NJB_WEDGED.load(Ordering::SeqCst) {
+            return Err("An earlier command to the Dell DJ got stuck. Unplug the player, plug it back in, and try again.".to_string());
+        }
+        let output = Self::run_njb_with(program, args, timeout, None, stdin_text).ok_or_else(|| {
+            if NJB_WEDGED.load(Ordering::SeqCst) {
+                "The Dell DJ stopped responding. Unplug the player, plug it back in, and try again.".to_string()
+            } else {
+                format!("Couldn't run {} (see Logs).", program)
+            }
+        })?;
+        Self::check_njb_write_output(&output)?;
+        Ok(output)
+    }
+
+    /// The failure text from a write helper's output, if it failed
+    fn check_njb_write_output(output: &std::process::Output) -> Result<(), String> {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let errors: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        if !errors.is_empty() {
+            return Err(format!("The Dell DJ reported: {}", errors.join("; ")));
+        }
+        if !output.status.success() {
+            return Err(format!("The command failed ({}).", output.status));
+        }
+        Ok(())
+    }
+
+    /// Track id from sendtr's "NJB track ID:    <id>" success line
+    fn parse_sendtr_track_id(stdout: &str) -> Option<u32> {
+        stdout
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("NJB track ID:"))
+            .and_then(|rest| rest.trim().parse().ok())
     }
 
     pub fn has_system_libnjb() -> bool {
@@ -786,43 +845,32 @@ impl DjManager {
         let hardware_connected = Self::is_hardware_connected();
 
         if hardware_connected && !force_simulation && Self::has_system_libnjb() {
-            // Run njb-sendtr:
-            let _guard = NJB_MUTEX.lock().unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            let mut cmd = hidden_command("njb-sendtr");
-            cmd.env("LANG", "en_US.UTF-8");
-            let status = cmd
-                .arg("-q")
-                .arg("-t")
-                .arg(&title)
-                .arg("-a")
-                .arg(&artist)
-                .arg("-l")
-                .arg(&album)
-                .arg("-c")
-                .arg(codec)
-                .arg("-g")
-                .arg(&genre)
-                .arg("-n")
-                .arg(track_nr.to_string())
-                .arg("-d")
-                .arg(length_sec.to_string())
-                .arg(file_path)
-                .status()
-                .map_err(|e| format!("Failed to run njb-sendtr: {}", e))?;
+            let track_nr_str = track_nr.to_string();
+            let length_str = length_sec.to_string();
+            // Allow 30s plus ~150 KB/s of transfer
+            let timeout = Duration::from_secs(30 + filesize_bytes / 150_000);
+            let output = Self::run_njb_write(
+                "njb-sendtr",
+                &[
+                    "-q", "-t", &title, "-a", &artist, "-l", &album, "-c", codec, "-g", &genre,
+                    "-n", &track_nr_str, "-d", &length_str, file_path,
+                ],
+                timeout,
+                None,
+            )
+            .map_err(|e| format!("Couldn't send the track: {}", e))?;
 
-            if !status.success() {
-                return Err("njb-sendtr returned an error during transfer".to_string());
-            }
+            // sendtr exits 0 even when the device refuses the track; only this line means it worked
+            let new_id = Self::parse_sendtr_track_id(&String::from_utf8_lossy(&output.stdout))
+                .ok_or_else(|| "Couldn't send the track: the Dell DJ didn't confirm it (see Logs).".to_string())?;
 
             // Invalidate track cache to force fresh reload
-            drop(_guard);
             Self::invalidate_device_info();
             let mut cache = HARDWARE_CACHE.lock().unwrap();
             cache.tracks.clear();
 
             return Ok(Track {
-                id: 999,
+                id: new_id,
                 title,
                 artist,
                 album,
@@ -863,20 +911,10 @@ impl DjManager {
         let hardware_connected = Self::is_hardware_connected();
 
         if hardware_connected && !force_simulation && Self::has_system_libnjb() {
-            let _guard = NJB_MUTEX.lock().unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            let mut cmd = hidden_command("njb-deltr");
-            cmd.env("LANG", "en_US.UTF-8");
-            let status = cmd
-                .arg(track_id.to_string())
-                .status()
-                .map_err(|e| format!("Failed to run njb-deltr: {}", e))?;
+            let id_str = track_id.to_string();
+            Self::run_njb_write("njb-deltr", &[&id_str], Duration::from_secs(30), None)
+                .map_err(|e| format!("Couldn't delete the track: {}", e))?;
 
-            if !status.success() {
-                return Err("njb-deltr failed to delete track on hardware".to_string());
-            }
-
-            drop(_guard);
             Self::invalidate_device_info();
             let mut cache = HARDWARE_CACHE.lock().unwrap();
             cache.tracks.retain(|t| t.id != track_id);
@@ -892,29 +930,9 @@ impl DjManager {
         let hardware_connected = Self::is_hardware_connected();
 
         if hardware_connected && !force_simulation && Self::has_system_libnjb() {
-            let _guard = NJB_MUTEX.lock().unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            use std::io::Write;
-            let mut cmd = hidden_command("njb-setowner");
-            cmd.env("LANG", "en_US.UTF-8");
-            let mut child = cmd
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .map_err(|e| format!("Failed to spawn njb-setowner: {}", e))?;
-
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = writeln!(stdin, "{}", new_name);
-            }
-
-            let output = child
-                .wait_with_output()
-                .map_err(|e| format!("Failed to wait on njb-setowner: {}", e))?;
-
-            if !output.status.success() {
-                return Err("Failed to update owner string on device".to_string());
-            }
+            // setowner prompts for the new name on stdin
+            Self::run_njb_write("njb-setowner", &[], Duration::from_secs(15), Some(format!("{}\n", new_name)))
+                .map_err(|e| format!("Couldn't change the owner name: {}", e))?;
 
             let mut cache = HARDWARE_CACHE.lock().unwrap();
             cache.owner_name = Some(new_name.to_string());
@@ -955,19 +973,11 @@ impl DjManager {
         let hardware_connected = Self::is_hardware_connected();
 
         if hardware_connected && !force_simulation && Self::has_system_libnjb() {
-            let _guard = NJB_MUTEX.lock().unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            let mut cmd = hidden_command("njb-pl");
-            cmd.env("LANG", "en_US.UTF-8");
-            cmd.arg("-c").arg(name);
-            for tid in track_ids {
-                cmd.arg(tid.to_string());
-            }
-            let status = cmd.status().map_err(|e| format!("Failed to run njb-pl: {}", e))?;
-            drop(_guard);
-            if !status.success() {
-                return Err("njb-pl failed to create playlist on hardware".to_string());
-            }
+            let id_strs: Vec<String> = track_ids.iter().map(|t| t.to_string()).collect();
+            let mut args: Vec<&str> = vec!["-c", name];
+            args.extend(id_strs.iter().map(String::as_str));
+            Self::run_njb_write("njb-pl", &args, Duration::from_secs(30), None)
+                .map_err(|e| format!("Couldn't create the playlist: {}", e))?;
 
             let playlists = Self::list_playlists(false);
             if let Some(pl) = playlists.iter().find(|p| p.name == name) {
@@ -1001,21 +1011,9 @@ impl DjManager {
         if hardware_connected && !force_simulation && Self::has_system_libnjb() {
             let playlists = Self::list_playlists(false);
             if let Some(pl) = playlists.iter().find(|p| p.id == id) {
-                let _guard = NJB_MUTEX.lock().unwrap();
-                std::thread::sleep(std::time::Duration::from_millis(50));
-                let mut cmd = hidden_command("njb-pl");
-                cmd.env("LANG", "en_US.UTF-8");
-                let status = cmd
-                    .arg("-d")
-                    .arg(&pl.name)
-                    .status()
-                    .map_err(|e| format!("Failed to run njb-pl: {}", e))?;
+                Self::run_njb_write("njb-pl", &["-d", &pl.name], Duration::from_secs(30), None)
+                    .map_err(|e| format!("Couldn't delete the playlist: {}", e))?;
 
-                if !status.success() {
-                    return Err(format!("njb-pl failed to delete playlist '{}'", pl.name));
-                }
-
-                drop(_guard);
                 let mut cache = HARDWARE_CACHE.lock().unwrap();
                 cache.playlists.retain(|p| p.id != id);
                 return Ok(());
@@ -1415,6 +1413,36 @@ impl DjManager {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_parse_sendtr_track_id() {
+        use super::DjManager;
+        let ok = "Title:     Song\nProgress: 100 of 100 (100%)\r\nNJB track ID:    4321\n\n";
+        assert_eq!(DjManager::parse_sendtr_track_id(ok), Some(4321));
+        assert_eq!(DjManager::parse_sendtr_track_id("Title:     Song\n\n"), None);
+    }
+
+    #[test]
+    fn test_check_njb_write_output() {
+        use super::DjManager;
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+        let out = |code: u32, stderr: &str| std::process::Output {
+            #[cfg(unix)]
+            status: std::process::ExitStatus::from_raw((code as i32) << 8),
+            #[cfg(windows)]
+            status: std::process::ExitStatus::from_raw(code),
+            stdout: Vec::new(),
+            stderr: stderr.as_bytes().to_vec(),
+        };
+        assert!(DjManager::check_njb_write_output(&out(0, "")).is_ok());
+        // deltr/pl exit 0 when the device refuses; stderr is the only sign
+        let err = DjManager::check_njb_write_output(&out(0, "Track not found\n")).unwrap_err();
+        assert!(err.contains("Track not found"), "{}", err);
+        assert!(DjManager::check_njb_write_output(&out(1, "")).is_err());
+    }
+
     #[test]
     fn test_parse_gettr_progress() {
         use super::DjManager;

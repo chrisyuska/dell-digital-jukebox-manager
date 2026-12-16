@@ -425,6 +425,23 @@ sudo udevadm control --reload-rules && sudo udevadm trigger</pre>
         </div>
       </div>
 
+      <!-- Confirmation dialog (used for deletes) -->
+      <div class="modal-backdrop" id="confirm-modal" style="display: none;">
+        <div class="modal-card confirm-card" role="alertdialog" aria-modal="true"
+             aria-labelledby="confirm-title" aria-describedby="confirm-message">
+          <div class="modal-header">
+            <h3 id="confirm-title">Are you sure?</h3>
+          </div>
+          <div class="modal-body">
+            <p id="confirm-message"></p>
+            <div class="confirm-actions">
+              <button type="button" class="btn btn-secondary" id="confirm-cancel">Cancel</button>
+              <button type="button" class="btn btn-danger" id="confirm-ok">Delete</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Diagnostics / Debug Logs Modal -->
       <div class="modal-backdrop" id="debug-modal" style="display: none;">
         <div class="modal-card" style="max-width: 800px; width: 90%;">

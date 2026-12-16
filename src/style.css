@@ -1427,6 +1427,14 @@ body {
   background-color: #008be5;
 }
 
+.btn-danger {
+  background-color: var(--accent-danger);
+  color: #fff;
+}
+.btn-danger:hover {
+  background-color: #e5534b;
+}
+
 .btn-secondary {
   background-color: #21262d;
   color: var(--text-primary);
@@ -1964,4 +1972,22 @@ span.is-loading {
 
 .browse-skeleton .skeleton {
   display: block;
+}
+
+/* Confirmation dialog */
+.confirm-card {
+  max-width: 440px;
+}
+
+.confirm-card #confirm-message {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  white-space: pre-line;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
