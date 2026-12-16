@@ -122,6 +122,7 @@ impl SimulatedDj {
             playlists_count: playlists.len(),
             is_simulated: true,
             connection_mode: "Simulated Device (Waiting for USB Cable)".to_string(),
+            device_info_loading: false,
         };
 
         let lcd_state = LcdDisplayState {

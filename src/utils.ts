@@ -28,6 +28,8 @@ export interface DeviceStatus {
   firmware_version: string;
   battery_percent: number;
   is_charging: boolean;
+  /** True while owner/firmware/storage are still being read from connected hardware */
+  device_info_loading?: boolean;
   total_space_mb: number;
   free_space_mb: number;
   tracks_count: number;

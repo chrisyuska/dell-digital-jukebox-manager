@@ -37,6 +37,9 @@ pub struct DeviceStatus {
     pub playlists_count: usize,
     pub is_simulated: bool,
     pub connection_mode: String, // "Hardware (libnjb)", "Hardware (Direct USB)", or "Simulated Device"
+    /// True while device info (owner, firmware, storage) is still being read from connected hardware
+    #[serde(default)]
+    pub device_info_loading: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,6 +138,7 @@ mod tests {
             playlists_count: 2,
             is_simulated: true,
             connection_mode: "Simulated Device".to_string(),
+            device_info_loading: false,
         };
 
         let json = serde_json::to_string(&status).expect("failed to serialize DeviceStatus");

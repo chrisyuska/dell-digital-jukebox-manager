@@ -1645,3 +1645,57 @@ input.input-lg { padding: 10px 14px; font-size: 14px; }
     transform: translateY(0);
   }
 }
+
+/* Loading placeholders while data is read from the Dell DJ over USB */
+@keyframes skeleton-shimmer {
+  0% { background-position: -200px 0; }
+  100% { background-position: calc(200px + 100%) 0; }
+}
+
+.skeleton,
+.is-loading {
+  background: linear-gradient(90deg, var(--bg-card-hover) 0px, var(--border-color) 80px, var(--bg-card-hover) 160px) !important;
+  background-size: 200px 100% !important;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+  border-radius: 4px;
+}
+
+.skeleton {
+  display: inline-block;
+  height: 0.85em;
+  vertical-align: middle;
+}
+
+.is-loading {
+  color: transparent !important;
+  border-color: transparent !important;
+  user-select: none;
+  pointer-events: none;
+}
+
+span.is-loading {
+  display: inline-block;
+  min-width: 4em;
+}
+
+.is-loading > * {
+  visibility: hidden;
+}
+
+.tracks-table tr.skeleton-row td {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.playlist-card.skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton,
+  .is-loading {
+    animation: none;
+  }
+}

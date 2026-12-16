@@ -55,18 +55,55 @@ function showToast(message: string, type: 'info' | 'success' | 'error' = 'info',
 
 async function init() {
   setupEventListeners();
+  // Status returns quickly (device info is read in the background), so we know right away
+  // whether hardware is attached and can show loading placeholders for everything read over USB.
   await refreshDeviceStatus();
-  await refreshDriverStatus();
-  await refreshTracks();
-  await refreshPlaylists();
-  await refreshLcd();
-
-  // Start smooth playback timer for simulated LCD screen
-  startPlaybackTicker();
 
   // Periodic device status poll
   setInterval(refreshDeviceStatus, 5000);
   setInterval(refreshDriverStatus, 10000);
+
+  // Start smooth playback timer for simulated LCD screen
+  startPlaybackTicker();
+
+  // Don't await these one after another: listing tracks from the device can take a while,
+  // and nothing else should wait on it.
+  refreshDriverStatus();
+  refreshLcd();
+  refreshTracks();
+  refreshPlaylists();
+}
+
+function isHardwareActive(): boolean {
+  return !!currentStatus && !currentStatus.is_simulated && currentStatus.connected;
+}
+
+// Loading placeholders for anything read from the device
+let tracksLoading = false;
+let playlistsLoading = false;
+let deviceInfoLoading = false;
+
+function setDeviceInfoLoading(loading: boolean) {
+  deviceInfoLoading = loading;
+  for (const id of ['input-owner-name', 'val-firmware']) {
+    document.getElementById(id)?.classList.toggle('is-loading', loading);
+  }
+  (document.getElementById('btn-save-owner') as HTMLButtonElement | null)?.toggleAttribute('disabled', loading);
+  updateStorageLoading();
+}
+
+function updateStorageLoading() {
+  // Storage needs both the device's usage figures and its track list
+  const loading = deviceInfoLoading || tracksLoading;
+  for (const id of ['storage-fraction', 'storage-percent']) {
+    document.getElementById(id)?.classList.toggle('is-loading', loading);
+  }
+  document.querySelector('.progress-bar-storage')?.classList.toggle('is-loading', loading);
+}
+
+function setCountLoading(id: string, loading: boolean, count: number) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = loading ? '…' : count.toString();
 }
 
 let isRefreshingDriver = false;
@@ -108,6 +145,7 @@ async function refreshDriverStatus() {
 // Refresh Data Functions
 let isRefreshingStatus = false;
 let lastConnectedHardwareState: boolean | null = null;
+let quickStatusPollPending = false;
 
 async function refreshDeviceStatus() {
   if (isRefreshingStatus) return;
@@ -116,14 +154,26 @@ async function refreshDeviceStatus() {
     currentStatus = await bridge.getDeviceStatus();
     updateStatusUI(currentStatus);
 
+    const isHw = isHardwareActive();
+    setDeviceInfoLoading(isHw && !!currentStatus.device_info_loading);
+
     // If hardware just connected or disconnected, automatically trigger library refresh
-    const isHw = !currentStatus.is_simulated && currentStatus.connected;
+    // (refreshTracks/refreshPlaylists show placeholders straight away while the device is read)
     if (lastConnectedHardwareState !== null && lastConnectedHardwareState !== isHw) {
       console.log(`Hardware state changed from ${lastConnectedHardwareState} to ${isHw}. Refreshing tracks and playlists.`);
       refreshTracks();
       refreshPlaylists();
     }
     lastConnectedHardwareState = isHw;
+
+    // Device info is read in the background; check back sooner than the 5s poll
+    if (deviceInfoLoading && !quickStatusPollPending) {
+      quickStatusPollPending = true;
+      setTimeout(() => {
+        quickStatusPollPending = false;
+        refreshDeviceStatus();
+      }, 1000);
+    }
   } catch (err) {
     console.error('Failed to get status:', err);
   } finally {
@@ -131,33 +181,65 @@ async function refreshDeviceStatus() {
   }
 }
 
-async function refreshTracks() {
-  try {
-    currentTracks = await bridge.getTracks();
-    const bIdx = currentTracks.findIndex(t => t.title === 'The Blue Channel');
-    if (bIdx !== -1 && activeTrackIndex === 0) {
-      activeTrackIndex = bIdx;
-    } else if (currentTracks.length > 0 && (bIdx === -1 || activeTrackIndex >= currentTracks.length)) {
-      activeTrackIndex = 0;
+// One listing at a time: a second caller (connect event, Refresh button) shares the one in flight
+let tracksRefresh: Promise<void> | null = null;
+let playlistsRefresh: Promise<void> | null = null;
+
+function refreshTracks(): Promise<void> {
+  if (tracksRefresh) return tracksRefresh;
+  tracksRefresh = (async () => {
+    const fromDevice = isHardwareActive();
+    if (fromDevice) {
+      tracksLoading = true;
+      renderTracksTable(currentTracks);
+      setCountLoading('tab-tracks-count', true, 0);
+      updateStorageLoading();
     }
-    renderTracksTable(currentTracks);
-    updateStorageBar();
-    const countEl = document.getElementById('tab-tracks-count');
-    if (countEl) countEl.textContent = currentTracks.length.toString();
-  } catch (err) {
-    console.error('Failed to get tracks:', err);
-  }
+    try {
+      currentTracks = await bridge.getTracks();
+      const bIdx = currentTracks.findIndex(t => t.title === 'The Blue Channel');
+      if (bIdx !== -1 && activeTrackIndex === 0) {
+        activeTrackIndex = bIdx;
+      } else if (currentTracks.length > 0 && (bIdx === -1 || activeTrackIndex >= currentTracks.length)) {
+        activeTrackIndex = 0;
+      }
+    } catch (err) {
+      console.error('Failed to get tracks:', err);
+    } finally {
+      tracksLoading = false;
+      renderTracksTable(currentTracks);
+      setCountLoading('tab-tracks-count', false, currentTracks.length);
+      updateStorageLoading();
+      updateStorageBar();
+    }
+  })().finally(() => {
+    tracksRefresh = null;
+  });
+  return tracksRefresh;
 }
 
-async function refreshPlaylists() {
-  try {
-    currentPlaylists = await bridge.getPlaylists();
-    renderPlaylistsGrid(currentPlaylists);
-    const countEl = document.getElementById('tab-playlists-count');
-    if (countEl) countEl.textContent = currentPlaylists.length.toString();
-  } catch (err) {
-    console.error('Failed to get playlists:', err);
-  }
+function refreshPlaylists(): Promise<void> {
+  if (playlistsRefresh) return playlistsRefresh;
+  playlistsRefresh = (async () => {
+    const fromDevice = isHardwareActive();
+    if (fromDevice) {
+      playlistsLoading = true;
+      renderPlaylistsGrid(currentPlaylists);
+      setCountLoading('tab-playlists-count', true, 0);
+    }
+    try {
+      currentPlaylists = await bridge.getPlaylists();
+    } catch (err) {
+      console.error('Failed to get playlists:', err);
+    } finally {
+      playlistsLoading = false;
+      renderPlaylistsGrid(currentPlaylists);
+      setCountLoading('tab-playlists-count', false, currentPlaylists.length);
+    }
+  })().finally(() => {
+    playlistsRefresh = null;
+  });
+  return playlistsRefresh;
 }
 
 async function refreshLcd() {
@@ -225,6 +307,25 @@ function renderTracksTable(tracks: Track[]) {
   const tbody = document.getElementById('tracks-table-body');
   if (!tbody) return;
 
+  if (tracksLoading) {
+    const widths = [['70%', '55%', '60%'], ['50%', '40%', '45%'], ['80%', '60%', '50%'], ['60%', '45%', '70%']];
+    tbody.innerHTML = Array.from({ length: 8 }, (_, i) => {
+      const [title, artist, album] = widths[i % widths.length];
+      return `
+      <tr class="skeleton-row" aria-hidden="true">
+        <td class="col-num"><span class="skeleton" style="width: 1.5em"></span></td>
+        <td class="col-title"><span class="skeleton" style="width: ${title}"></span></td>
+        <td class="col-artist"><span class="skeleton" style="width: ${artist}"></span></td>
+        <td class="col-album"><span class="skeleton" style="width: ${album}"></span></td>
+        <td class="col-year"><span class="skeleton" style="width: 2.5em"></span></td>
+        <td class="col-len"><span class="skeleton" style="width: 2.5em"></span></td>
+        <td class="col-bitrate"><span class="skeleton" style="width: 4em"></span></td>
+        <td class="col-actions"></td>
+      </tr>`;
+    }).join('');
+    return;
+  }
+
   const query = (document.getElementById('track-search-input') as HTMLInputElement)?.value || '';
   const filtered = filterTracks(tracks, query);
 
@@ -253,6 +354,17 @@ function renderTracksTable(tracks: Track[]) {
 function renderPlaylistsGrid(playlists: Playlist[]) {
   const grid = document.getElementById('playlists-grid');
   if (!grid) return;
+
+  if (playlistsLoading) {
+    grid.innerHTML = Array.from({ length: 3 }, () => `
+      <div class="playlist-card skeleton-card" aria-hidden="true">
+        <span class="skeleton" style="width: 65%; height: 1em"></span>
+        <span class="skeleton" style="width: 35%"></span>
+        <span class="skeleton" style="width: 100%; height: 1.6em"></span>
+      </div>
+    `).join('');
+    return;
+  }
 
   if (playlists.length === 0) {
     grid.innerHTML = `<div style="color: var(--text-muted); padding: 16px;">No playlists found on device.</div>`;

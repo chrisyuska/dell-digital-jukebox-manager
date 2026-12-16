@@ -16,8 +16,15 @@ static NJB_MUTEX: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 /// disconnects. Cleared by `get_status` when it sees the device gone.
 static NJB_WEDGED: AtomicBool = AtomicBool::new(false);
 
-/// How often to retry reading device info (handshake/owner/usage) after a failed attempt
+/// Set while a background thread is reading device info, so status polls never start a second one
+static INFO_REFRESH_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// How long to wait before retrying a device-info read that got nothing back
 const DEVICE_INFO_RETRY: Duration = Duration::from_secs(30);
+
+/// Device-info reads per connection before giving up until the device is reconnected.
+/// Each read opens a USB session, which flips the device's screen to "Docked" and back.
+const MAX_INFO_ATTEMPTS: u32 = 3;
 
 /// Cached hardware data to avoid repeated USB traffic and allow graceful retry/recovery
 static HARDWARE_CACHE: Lazy<Mutex<HardwareCache>> = Lazy::new(|| Mutex::new(HardwareCache::default()));
@@ -60,6 +67,7 @@ struct HardwareCache {
     /// Device info (handshake/owner/usage) has been read since the device connected
     info_loaded: bool,
     last_info_attempt: Option<Instant>,
+    info_attempts: u32,
 }
 
 #[allow(dead_code)]
@@ -348,6 +356,7 @@ impl DjManager {
         let mut cache = HARDWARE_CACHE.lock().unwrap();
         cache.info_loaded = false;
         cache.last_info_attempt = None;
+        cache.info_attempts = 0;
     }
 
     /// Mark device info stale so the next status poll re-reads it (e.g. free space after an upload)
@@ -355,20 +364,29 @@ impl DjManager {
         let mut cache = HARDWARE_CACHE.lock().unwrap();
         cache.info_loaded = false;
         cache.last_info_attempt = None;
+        cache.info_attempts = 0;
     }
 
     /// Read handshake, owner and usage from the device into HARDWARE_CACHE
     fn refresh_device_info() {
-        HARDWARE_CACHE.lock().unwrap().last_info_attempt = Some(Instant::now());
+        {
+            let mut cache = HARDWARE_CACHE.lock().unwrap();
+            cache.last_info_attempt = Some(Instant::now());
+            cache.info_attempts += 1;
+        }
 
-        let mut handshake_ok = false;
         let mut model_name = None;
         let mut firmware = None;
         let mut battery = None;
         let mut charging = None;
         if let Some(hs_out) = Self::run_njb("njb-handshake", &[]) {
-            handshake_ok = hs_out.status.success();
             let hs_str = String::from_utf8_lossy(&hs_out.stdout);
+            // Power lines straight from the device, for diagnosing charging
+            for line in hs_str.lines().map(str::trim) {
+                if line.contains("auxiliary power") || line.contains("auxilary power") || line.contains("charging") || line.starts_with("Battery level") {
+                    log_debug(format!("njb-handshake: {}", line));
+                }
+            }
             let (prod, fw, bat, chg) = Self::parse_handshake_output(&hs_str);
             model_name = prod.map(|p| format!("{} (Hardware Connected)", p));
             firmware = fw;
@@ -412,8 +430,29 @@ impl DjManager {
         if owner.is_some() { cache.owner_name = owner; }
         if total_mb.is_some() { cache.total_space_mb = total_mb; }
         if free_mb.is_some() { cache.free_space_mb = free_mb; }
-        cache.info_loaded = handshake_ok;
-        log_debug(format!("refresh_device_info: handshake {}", if handshake_ok { "ok" } else { "failed; will retry" }));
+        // Any answer counts: njb-handshake exits non-zero if a single optional query (e.g. battery level)
+        // fails, and retrying it just re-docks the device every 30s.
+        let got_any = cache.model_name.is_some() || cache.owner_name.is_some() || cache.total_space_mb.is_some();
+        cache.info_loaded = got_any;
+        log_debug(format!(
+            "refresh_device_info: attempt {} {}",
+            cache.info_attempts,
+            if got_any { "loaded device info" } else { "got nothing back" }
+        ));
+    }
+
+    /// Read device info on a background thread unless one is already running
+    fn spawn_device_info_refresh() {
+        if INFO_REFRESH_RUNNING
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        std::thread::spawn(|| {
+            Self::refresh_device_info();
+            INFO_REFRESH_RUNNING.store(false, Ordering::SeqCst);
+        });
     }
 
     /// Get current device status (either physical hardware or simulated)
@@ -428,30 +467,38 @@ impl DjManager {
                 owner_name: "Dell DJ User".to_string(),
                 firmware_version: "v1.10.x".to_string(),
                 battery_percent: 100,
-                is_charging: true,
+                is_charging: false,
                 total_space_mb: 14_305,
                 free_space_mb: 11_000,
                 tracks_count: 0,
                 playlists_count: 0,
                 is_simulated: false,
                 connection_mode: "Hardware (USB PDE Protocol)".to_string(),
+                device_info_loading: false,
             };
 
-            // Device info (handshake/owner/usage) is read once per connection, not on every status poll:
-            // each njb call is a USB transaction, and the UI polls status every 5s.
+            // Device info (handshake/owner/usage) is read once per connection, on a background thread:
+            // each njb call is a USB session, and a status poll must return right away so the UI
+            // can show loading placeholders as soon as the device is plugged in.
             if Self::has_system_libnjb() {
-                let should_query = {
+                let (should_query, gave_up) = {
                     let cache = HARDWARE_CACHE.lock().unwrap();
-                    !cache.info_loaded
+                    let gave_up = cache.info_attempts >= MAX_INFO_ATTEMPTS;
+                    let should_query = !cache.info_loaded
+                        && !gave_up
                         && cache
                             .last_info_attempt
-                            .map_or(true, |t| t.elapsed() >= DEVICE_INFO_RETRY)
+                            .map_or(true, |t| t.elapsed() >= DEVICE_INFO_RETRY);
+                    (should_query, gave_up)
                 };
                 if should_query {
-                    Self::refresh_device_info();
+                    Self::spawn_device_info_refresh();
                 }
 
                 let cache = HARDWARE_CACHE.lock().unwrap();
+                status.device_info_loading = !cache.info_loaded
+                    && !gave_up
+                    && !NJB_WEDGED.load(Ordering::SeqCst);
                 if let Some(o) = &cache.owner_name { status.owner_name = o.clone(); }
                 if let Some(f) = &cache.firmware_version { status.firmware_version = f.clone(); }
                 if let Some(m) = &cache.model_name { status.model_name = m.clone(); }
@@ -850,13 +897,16 @@ impl DjManager {
             "select_track" => {
                 if let Some(track_id_str) = param {
                     if let Ok(track_id) = track_id_str.parse::<u32>() {
-                        let mut found_track = sim.tracks.iter().find(|t| t.id == track_id).cloned();
-                        if found_track.is_none() {
-                            drop(sim);
-                            let hw_tracks = Self::list_tracks(false);
-                            found_track = hw_tracks.into_iter().find(|t| t.id == track_id);
-                            sim = SIMULATOR.lock().unwrap();
-                        }
+                        // Prefer the device's tracks (already listed); never start a USB listing from
+                        // an LCD control, it docks the device and can take minutes.
+                        let found_track = HARDWARE_CACHE
+                            .lock()
+                            .unwrap()
+                            .tracks
+                            .iter()
+                            .find(|t| t.id == track_id)
+                            .cloned()
+                            .or_else(|| sim.tracks.iter().find(|t| t.id == track_id).cloned());
                         if let Some(t) = found_track {
                             sim.lcd_state.screen_mode = "now_playing".to_string();
                             sim.lcd_state.title = t.title;

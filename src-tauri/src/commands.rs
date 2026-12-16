@@ -73,14 +73,21 @@ pub async fn delete_playlist_by_id(id: u32, force_simulation: Option<bool>) -> R
         .map_err(|e| format!("Task join error: {}", e))?
 }
 
+// Note: a non-async Tauri command runs on the main (UI) thread, so anything that can touch USB,
+// spawn a process or wait on a lock must be async and use spawn_blocking.
+
 #[tauri::command]
-pub fn get_lcd_display() -> LcdDisplayState {
-    DjManager::get_lcd_state()
+pub async fn get_lcd_display() -> Result<LcdDisplayState, String> {
+    tokio::task::spawn_blocking(DjManager::get_lcd_state)
+        .await
+        .map_err(|e| format!("Task join error: {}", e))
 }
 
 #[tauri::command]
-pub fn control_lcd(action: String, param: Option<String>) -> LcdDisplayState {
-    DjManager::update_lcd_state(&action, param)
+pub async fn control_lcd(action: String, param: Option<String>) -> Result<LcdDisplayState, String> {
+    tokio::task::spawn_blocking(move || DjManager::update_lcd_state(&action, param))
+        .await
+        .map_err(|e| format!("Task join error: {}", e))
 }
 
 #[tauri::command]
@@ -200,13 +207,17 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="041e", ATTR{idProduct}=="4111", MODE="0666", 
 }
 
 #[tauri::command]
-pub fn get_debug_info() -> serde_json::Value {
-    let logs = get_debug_logs();
-    let hardware_connected = DjManager::is_hardware_connected();
-    let has_njb = DjManager::has_system_libnjb();
-    serde_json::json!({
-        "hardware_connected": hardware_connected,
-        "has_system_libnjb": has_njb,
-        "logs": logs
+pub async fn get_debug_info() -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(|| {
+        let logs = get_debug_logs();
+        let hardware_connected = DjManager::is_hardware_connected();
+        let has_njb = DjManager::has_system_libnjb();
+        serde_json::json!({
+            "hardware_connected": hardware_connected,
+            "has_system_libnjb": has_njb,
+            "logs": logs
+        })
     })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))
 }
