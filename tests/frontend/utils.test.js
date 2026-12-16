@@ -195,17 +195,15 @@ test('getPlaylistTracks resolves track IDs preserving playlist order and skippin
   assert.equal(resolved[1].id, 10);
 });
 
-test('getBatteryBars converts percentage to 0-4 bar scale', () => {
+test('getBatteryBars converts percentage to the 0-3 bar scale', () => {
   assert.equal(getBatteryBars(0), 0);
   assert.equal(getBatteryBars(5), 0);
-  assert.equal(getBatteryBars(15), 1);
-  assert.equal(getBatteryBars(25), 1);
-  assert.equal(getBatteryBars(40), 2);
-  assert.equal(getBatteryBars(50), 2);
-  assert.equal(getBatteryBars(70), 3);
-  assert.equal(getBatteryBars(75), 3);
-  assert.equal(getBatteryBars(90), 4);
-  assert.equal(getBatteryBars(100), 4);
+  assert.equal(getBatteryBars(6), 1);
+  assert.equal(getBatteryBars(33), 1);
+  assert.equal(getBatteryBars(34), 2);
+  assert.equal(getBatteryBars(66), 2);
+  assert.equal(getBatteryBars(67), 3);
+  assert.equal(getBatteryBars(100), 3);
 });
 
 test('calculateMarqueeDuration clamps between 8 and 24 seconds', () => {

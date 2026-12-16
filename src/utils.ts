@@ -26,7 +26,8 @@ export interface DeviceStatus {
   model_name: string;
   owner_name: string;
   firmware_version: string;
-  battery_percent: number;
+  /** 0 to 100; null/undefined when the device hasn't reported it */
+  battery_percent?: number | null;
   is_charging: boolean;
   /** True while owner/firmware/storage are still being read from connected hardware */
   device_info_loading?: boolean;
@@ -328,14 +329,13 @@ export function getPlaylistTracks(playlist: Playlist, allTracks: Track[]): Track
 }
 
 /**
- * Convert battery percentage (0-100) into 0-4 LCD battery bar segments
+ * Convert battery percentage (0-100) into the player's 0-3 battery bars
  */
 export function getBatteryBars(batteryPercent: number): number {
   if (batteryPercent <= 5) return 0;
-  if (batteryPercent <= 25) return 1;
-  if (batteryPercent <= 50) return 2;
-  if (batteryPercent <= 75) return 3;
-  return 4;
+  if (batteryPercent <= 33) return 1;
+  if (batteryPercent <= 66) return 2;
+  return 3;
 }
 
 /**

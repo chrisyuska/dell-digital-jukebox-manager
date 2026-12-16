@@ -368,15 +368,17 @@ body {
   line-height: 1;
 }
 
+/* Inverted like the player: a box of lit pixels about 1px bigger than the letters, which are
+   left unlit so they show the screen's own color */
 .lcd-eq-badge {
-  border: 1.5px solid var(--lcd-pixel);
+  background-color: var(--lcd-pixel);
+  color: var(--lcd-bg);
   font-size: 10px;
   font-weight: bold;
-  padding: 0 2px;
-  border-radius: 1px;
+  padding: 1px;
   line-height: 1;
   letter-spacing: 0.5px;
-  transition: border-color 0.4s ease, color 0.4s ease;
+  transition: background-color 0.4s ease, color 0.4s ease;
 }
 
 /* LCD Body Stack (Centered 3 Lines) */
@@ -908,6 +910,7 @@ body {
    Times out after 15 seconds of inactivity.
    ========================================================================== */
 .backlight-off {
+  --lcd-bg: #89988d; /* the unlit screen, for inverted text */
   --lcd-pixel: #141b16;
   --lcd-pixel-dim: #2a352d;
 }

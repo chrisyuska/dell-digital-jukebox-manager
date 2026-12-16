@@ -15,7 +15,7 @@ use crate::protocol::dell_dj::log_debug;
 use libloading::Library;
 use once_cell::sync::Lazy;
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -302,6 +302,14 @@ pub struct DeviceInfo {
     pub external_power: Option<bool>,
 }
 
+/// What the player reports about its battery and power
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PowerInfo {
+    pub battery_percent: Option<u8>,
+    pub charging: Option<bool>,
+    pub external_power: Option<bool>,
+}
+
 /// Tags for a track sent to the player
 pub struct NewTrack<'a> {
     pub codec: &'a str,
@@ -450,26 +458,46 @@ impl Device {
                 info.total_bytes = Some(total);
                 info.free_bytes = Some(free_bytes);
             }
-            info.battery_percent = match (api.get_battery_level)(njb) {
-                level @ 0..=100 => Some(level as u8),
-                _ => None,
-            };
-            info.charging = match (api.get_battery_charging)(njb) {
-                1 => Some(true),
-                0 => Some(false),
-                _ => None,
-            };
-            info.external_power = match (api.get_auxpower)(njb) {
-                1 => Some(true),
-                0 => Some(false),
-                _ => None,
-            };
         }
+        let power = self.power_unchecked();
+        info.battery_percent = power.battery_percent;
+        info.charging = power.charging;
+        info.external_power = power.external_power;
         // Optional queries that fail leave errors behind; don't let them count against the next call
         if let Some(errors) = self.pending_errors() {
             log_debug(format!("device info: some queries failed: {}", errors));
         }
         info
+    }
+
+    /// Battery level, charging and outside power only, for refreshing them while connected
+    pub fn power(&mut self) -> PowerInfo {
+        let power = self.power_unchecked();
+        if let Some(errors) = self.pending_errors() {
+            log_debug(format!("power status: some queries failed: {}", errors));
+        }
+        power
+    }
+
+    /// Power queries; leaves any libnjb errors for the caller to clear
+    fn power_unchecked(&mut self) -> PowerInfo {
+        let api = self.api;
+        let njb = self.njb();
+        let flag = |v: c_int| match v {
+            1 => Some(true),
+            0 => Some(false),
+            _ => None,
+        };
+        unsafe {
+            PowerInfo {
+                battery_percent: match (api.get_battery_level)(njb) {
+                    level @ 0..=100 => Some(level as u8),
+                    _ => None,
+                },
+                charging: flag((api.get_battery_charging)(njb)),
+                external_power: flag((api.get_auxpower)(njb)),
+            }
+        }
     }
 
     /// Every track's tags. `extended` asks for more tags (libnjb's -E), which some firmware doesn't answer.
@@ -688,8 +716,15 @@ static WORKER: Lazy<Mutex<Option<mpsc::Sender<Msg>>>> = Lazy::new(|| Mutex::new(
 /// USB transfer until the player is unplugged, so further calls fail straight away instead of
 /// queueing behind it. Cleared when the player disconnects.
 static WEDGED: AtomicBool = AtomicBool::new(false);
+/// Jobs sent to the worker that haven't finished yet
+static PENDING: AtomicUsize = AtomicUsize::new(0);
 
 pub const STUCK: &str = "An earlier command to the Dell DJ got stuck. Unplug the player, plug it back in, and try again.";
+
+/// Nothing is waiting for or using the player, so a background read won't queue behind a long transfer
+pub fn is_idle() -> bool {
+    PENDING.load(Ordering::SeqCst) == 0
+}
 
 pub fn is_wedged() -> bool {
     WEDGED.load(Ordering::SeqCst)
@@ -738,7 +773,17 @@ pub fn run<T: Send + 'static>(
     let abandoned = Arc::new(AtomicBool::new(false));
     let job_abandoned = abandoned.clone();
     let job_what = what.to_string();
+    // Counts the job as pending until the worker has run or skipped it (or dropped it unsent)
+    struct Pending;
+    impl Drop for Pending {
+        fn drop(&mut self) {
+            PENDING.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    PENDING.fetch_add(1, Ordering::SeqCst);
+    let pending = Pending;
     let job: Job = Box::new(move |device: &mut Device| {
+        let _pending = pending;
         // The caller gave up while this waited behind a stuck call: don't change the player now
         if job_abandoned.load(Ordering::SeqCst) {
             log_debug(format!("{}: skipped, the request had already timed out", job_what));

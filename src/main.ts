@@ -725,9 +725,18 @@ function renderLcd(lcd: LcdDisplayState) {
   const progressFill = document.getElementById('lcd-progress-fill');
   const playIcon = document.getElementById('lcd-play-icon');
 
-  // Update battery segments
+  // Battery: a connected player's own reading; the simulator's value otherwise
+  const batteryEl = document.getElementById('lcd-battery');
   const batterySegments = document.querySelectorAll('#lcd-battery .bat-seg');
-  const filledBars = Math.min(4, Math.max(0, lcd.battery_bars ?? 4));
+  const percent = currentStatus?.battery_percent;
+  let filledBars: number;
+  if (isHardwareActive()) {
+    filledBars = percent == null ? 0 : getBatteryBars(percent);
+    if (batteryEl) batteryEl.title = percent == null ? 'Battery: not read yet' : `Battery: ${percent}%`;
+  } else {
+    filledBars = Math.min(3, Math.max(0, lcd.battery_bars ?? 3));
+    if (batteryEl) batteryEl.title = percent == null ? 'Battery' : `Battery: ${percent}%`;
+  }
   batterySegments.forEach((seg, i) => {
     if (i < filledBars) {
       seg.classList.remove('empty');

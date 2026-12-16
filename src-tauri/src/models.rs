@@ -29,7 +29,9 @@ pub struct DeviceStatus {
     pub model_name: String,
     pub owner_name: String,
     pub firmware_version: String,
-    pub battery_percent: u8,
+    /// Battery level from the device, 0 to 100; None when not read yet
+    #[serde(default)]
+    pub battery_percent: Option<u8>,
     pub is_charging: bool,
     pub total_space_mb: u64,
     pub free_space_mb: u64,
@@ -60,7 +62,7 @@ pub struct LcdDisplayState {
     pub detail: String,
     pub elapsed_sec: u32,
     pub total_sec: u32,
-    pub battery_bars: u8, // 0 to 4
+    pub battery_bars: u8, // 0 to 3, like the player's icon
     pub is_playing: bool,
     pub volume_level: u8, // 0 to 25
     pub scroll_index: usize,
@@ -128,7 +130,7 @@ mod tests {
             model_name: "Dell Digital Jukebox 20GB (1st Gen)".to_string(),
             owner_name: "My DJ".to_string(),
             firmware_version: "v1.10.05".to_string(),
-            battery_percent: 85,
+            battery_percent: Some(85),
             is_charging: false,
             total_space_mb: 19_073,
             free_space_mb: 14_200,
@@ -149,7 +151,7 @@ mod tests {
         assert_eq!(deserialized.model_name, "Dell Digital Jukebox 20GB (1st Gen)");
         assert_eq!(deserialized.owner_name, "My DJ");
         assert_eq!(deserialized.firmware_version, "v1.10.05");
-        assert_eq!(deserialized.battery_percent, 85);
+        assert_eq!(deserialized.battery_percent, Some(85));
         assert!(!deserialized.is_charging);
         assert_eq!(deserialized.total_space_mb, 19_073);
         assert_eq!(deserialized.free_space_mb, 14_200);
@@ -168,7 +170,7 @@ mod tests {
             detail: "tell all your friends".to_string(),
             elapsed_sec: 19,
             total_sec: 162,
-            battery_bars: 4,
+            battery_bars: 3,
             is_playing: true,
             volume_level: 18,
             scroll_index: 0,
@@ -184,7 +186,7 @@ mod tests {
         assert_eq!(deserialized.detail, "tell all your friends");
         assert_eq!(deserialized.elapsed_sec, 19);
         assert_eq!(deserialized.total_sec, 162);
-        assert_eq!(deserialized.battery_bars, 4);
+        assert_eq!(deserialized.battery_bars, 3);
         assert!(deserialized.is_playing);
         assert_eq!(deserialized.volume_level, 18);
         assert_eq!(deserialized.scroll_index, 0);

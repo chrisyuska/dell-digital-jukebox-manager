@@ -25,6 +25,9 @@ const DEVICE_INFO_RETRY: Duration = Duration::from_secs(30);
 /// Device-info reads per connection before giving up until the device is reconnected
 const MAX_INFO_ATTEMPTS: u32 = 3;
 
+/// How often to re-read the battery level while a player is connected
+const POWER_REFRESH: Duration = Duration::from_secs(60);
+
 /// How long a listing of the whole library may take
 const LISTING_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -74,6 +77,8 @@ struct HardwareCache {
     info_loaded: bool,
     last_info_attempt: Option<Instant>,
     info_attempts: u32,
+    /// Last battery/power read (or attempt), for the once-a-minute refresh
+    last_power_read: Option<Instant>,
 }
 
 /// Players this app can talk to, from libnjb's device table (src/base.c in libnjb 2.2.7).
@@ -393,6 +398,7 @@ impl DjManager {
         cache.info_loaded = false;
         cache.last_info_attempt = None;
         cache.info_attempts = 0;
+        cache.last_power_read = None;
     }
 
     /// Mark device info stale so the next status poll re-reads it (e.g. free space after an upload)
@@ -432,6 +438,7 @@ impl DjManager {
             if info.charging.is_some() { cache.is_charging = info.charging; }
             if info.external_power.is_some() { cache.external_power = info.external_power; }
             if info.owner.is_some() { cache.owner_name = info.owner; }
+            cache.last_power_read = Some(Instant::now());
             if total_mb.is_some() { cache.total_space_mb = total_mb; }
             if let Some(free) = info.free_bytes { cache.free_space_mb = Some(free / (1024 * 1024)); }
         }
@@ -443,6 +450,40 @@ impl DjManager {
             cache.info_attempts,
             if got_any { "loaded device info" } else { "got nothing back" }
         ));
+    }
+
+    /// Re-read only the battery level, charging and outside power
+    fn refresh_power() {
+        HARDWARE_CACHE.lock().unwrap().last_power_read = Some(Instant::now());
+        let power = njb::run("read battery", COMMAND_TIMEOUT, |device| Ok(device.power()));
+        if let Ok(power) = power {
+            let mut cache = HARDWARE_CACHE.lock().unwrap();
+            if power.battery_percent.is_some() { cache.battery_percent = power.battery_percent; }
+            if power.charging.is_some() { cache.is_charging = power.charging; }
+            if power.external_power.is_some() { cache.external_power = power.external_power; }
+        }
+    }
+
+    /// Re-read power on a background thread once a minute, but only while nothing else is using
+    /// the player: a read queued behind a long copy would time out and pause device commands
+    fn maybe_refresh_power() {
+        let due = {
+            let cache = HARDWARE_CACHE.lock().unwrap();
+            cache.info_loaded && cache.last_power_read.is_none_or(|t| t.elapsed() >= POWER_REFRESH)
+        };
+        if !due || !njb::is_idle() || njb::is_wedged() {
+            return;
+        }
+        if INFO_REFRESH_RUNNING
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        std::thread::spawn(|| {
+            Self::refresh_power();
+            INFO_REFRESH_RUNNING.store(false, Ordering::SeqCst);
+        });
     }
 
     /// Read device info on a background thread unless one is already running
@@ -471,7 +512,7 @@ impl DjManager {
                 model_name: device.name.to_string(),
                 owner_name: String::new(),
                 firmware_version: String::new(),
-                battery_percent: 0,
+                battery_percent: None,
                 is_charging: false,
                 total_space_mb: 0,
                 free_space_mb: 0,
@@ -485,7 +526,7 @@ impl DjManager {
                 tools_missing: false,
             };
 
-            // Device info is read once per connection, on a background thread: a status poll must
+            // Device info is read once per connection (battery again every minute), on a background thread: a status poll must
             // return right away so the UI can show loading placeholders as soon as the device is
             // plugged in. Reading it also opens the session that keeps the player docked.
             status.tools_missing = !Self::libnjb_available();
@@ -504,6 +545,8 @@ impl DjManager {
                 };
                 if should_query {
                     Self::spawn_device_info_refresh();
+                } else {
+                    Self::maybe_refresh_power();
                 }
 
                 let cache = HARDWARE_CACHE.lock().unwrap();
@@ -513,7 +556,7 @@ impl DjManager {
                 if let Some(m) = &cache.model_name { status.model_name = m.clone(); }
                 if let Some(t) = cache.total_space_mb { status.total_space_mb = t; }
                 if let Some(fr) = cache.free_space_mb { status.free_space_mb = fr; }
-                if let Some(b) = cache.battery_percent { status.battery_percent = b; }
+                status.battery_percent = cache.battery_percent;
                 if let Some(c) = cache.is_charging { status.is_charging = c; }
                 status.external_power = cache.external_power;
                 if !cache.tracks.is_empty() { status.tracks_count = cache.tracks.len(); }
