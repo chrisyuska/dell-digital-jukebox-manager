@@ -12,6 +12,11 @@ import {
   calculateMarqueeDuration,
   validateVirtualTrack,
   BacklightController,
+  compareText,
+  groupLabel,
+  sortTracksForListing,
+  groupTracks,
+  visibleWindow,
 } from '../../dist-test/utils.js';
 
 test('formatDuration formats seconds correctly', () => {
@@ -284,4 +289,56 @@ test('BacklightController initializes lit and manages activity timeouts', async 
 
   // Clean up
   ctrl.destroy();
+});
+
+const libTrack = (id, title, artist, album, genre, track_nr) => ({
+  id, title, artist, album, genre, track_nr, year: 2004, length_sec: 200,
+  bitrate_kbps: 192, filesize_bytes: 1, filename: `${id}.mp3`, codec: 'MP3',
+});
+
+test('compareText is case-insensitive and number-aware', () => {
+  assert.ok(compareText('abba', 'Beck') < 0);
+  assert.ok(compareText('Track 2', 'Track 10') < 0);
+  assert.equal(compareText('Muse', 'muse'), 0);
+});
+
+test('groupLabel falls back to Unknown for blank fields', () => {
+  const t = libTrack(1, 'Song', '  ', '', 'Rock', 1);
+  assert.equal(groupLabel(t, 'artist'), 'Unknown Artist');
+  assert.equal(groupLabel(t, 'album'), 'Unknown Album');
+  assert.equal(groupLabel(t, 'genre'), 'Rock');
+});
+
+test('sortTracksForListing orders by artist, album, track number, title', () => {
+  const tracks = [
+    libTrack(1, 'B', 'Zed', 'One', 'Pop', 2),
+    libTrack(2, 'A', 'Zed', 'One', 'Pop', 1),
+    libTrack(3, 'C', 'abba', 'Gold', 'Pop', 1),
+    libTrack(4, 'D', 'Zed', 'Another', 'Pop', 9),
+  ];
+  assert.deepEqual(sortTracksForListing(tracks).map(t => t.id), [3, 4, 2, 1]);
+  // Doesn't mutate the input
+  assert.deepEqual(tracks.map(t => t.id), [1, 2, 3, 4]);
+});
+
+test('groupTracks groups, sorts names, and puts Unknown last', () => {
+  const tracks = [
+    libTrack(1, 'x', 'Muse', 'Absolution', 'Rock', 2),
+    libTrack(2, 'y', '', 'Loose', 'Pop', 1),
+    libTrack(3, 'z', 'beck', 'Odelay', 'Rock', 1),
+    libTrack(4, 'w', 'Muse', 'Absolution', 'Rock', 1),
+  ];
+  const groups = groupTracks(tracks, 'artist');
+  assert.deepEqual(groups.map(g => g.name), ['beck', 'Muse', 'Unknown Artist']);
+  assert.deepEqual(groups[1].tracks.map(t => t.id), [4, 1]);
+  assert.deepEqual(groupTracks(tracks, 'genre').map(g => [g.name, g.tracks.length]), [['Pop', 1], ['Rock', 3]]);
+  assert.deepEqual(groupTracks([], 'album'), []);
+});
+
+test('visibleWindow keeps the selection in view', () => {
+  assert.deepEqual(visibleWindow(3, 1, 5), { start: 0, end: 3 });
+  assert.deepEqual(visibleWindow(100, 0, 5), { start: 0, end: 5 });
+  assert.deepEqual(visibleWindow(100, 50, 5), { start: 48, end: 53 });
+  assert.deepEqual(visibleWindow(100, 99, 5), { start: 95, end: 100 });
+  assert.deepEqual(visibleWindow(100, 500, 5), { start: 95, end: 100 });
 });

@@ -110,7 +110,7 @@
 
                   <!-- LCD Content: Menu View -->
                   <div class="lcd-body lcd-view-hidden" id="lcd-view-menu">
-                    <div class="lcd-menu-header">Music Library</div>
+                    <div class="lcd-menu-header" id="lcd-menu-header">Music Library</div>
                     <ul class="lcd-menu-list" id="lcd-menu-list">
                       <li class="selected">&gt; Playlists</li>
                       <li>Albums</li>
@@ -275,6 +275,18 @@
                 </div>
               </div>
 
+              <!-- Browse by category (manager order: Artists first; the device menu leads with Playlists) -->
+              <div class="browse-bar" role="tablist" aria-label="Browse tracks by">
+                <button type="button" class="browse-btn active" data-browse="artist" role="tab" aria-selected="true">Artists</button>
+                <button type="button" class="browse-btn" data-browse="album" role="tab" aria-selected="false">Albums</button>
+                <button type="button" class="browse-btn" data-browse="playlist" role="tab" aria-selected="false">Playlists</button>
+                <button type="button" class="browse-btn" data-browse="genre" role="tab" aria-selected="false">Genres</button>
+                <button type="button" class="browse-btn" data-browse="all" role="tab" aria-selected="false">All Tracks</button>
+              </div>
+
+              <div class="library-layout" id="library-layout">
+              <ul class="browse-list" id="browse-list" aria-label="Browse list"></ul>
+
               <!-- Track Table -->
               <div class="table-wrapper">
                 <table class="tracks-table">
@@ -294,6 +306,7 @@
                     <!-- Populated dynamically via JS -->
                   </tbody>
                 </table>
+              </div>
               </div>
             </div>
 

@@ -11,6 +11,11 @@ import {
   calculateMarqueeDuration,
   validateVirtualTrack,
   BacklightController,
+  compareText,
+  groupTracks,
+  sortTracksForListing,
+  visibleWindow,
+  type LibraryGroupKey,
   type Track,
   type Playlist,
   type DeviceStatus,
@@ -26,7 +31,18 @@ let currentTracks: Track[] = [];
 let currentPlaylists: Playlist[] = [];
 let currentStatus: DeviceStatus | null = null;
 let currentLcdState: LcdDisplayState | null = null;
-let activeTrackIndex: number = 0;
+let activeTrackIndex: number = 0; // index into queueTracks()
+// What next/previous step through: the list a song was started from (an album, artist, playlist,
+// the table's current view…). null means the whole library in device order.
+let playQueue: Track[] | null = null;
+
+function queueTracks(): Track[] {
+  return playQueue ?? currentTracks;
+}
+
+function activeTrack(): Track | undefined {
+  return queueTracks()[activeTrackIndex];
+}
 let playbackInterval: any = null;
 let backlight: BacklightController | null = null;
 
@@ -118,7 +134,7 @@ function updateDeviceActivity() {
   let detail = '';
   if (deviceInfoLoading) {
     title = 'Connecting to your Dell DJ…';
-    detail = 'Reading the owner name, firmware and storage.';
+    detail = 'Reading the owner name, firmware, and storage.';
   } else if (audioLoading) {
     title = `Loading "${audioLoading.title}" from your Dell DJ… ${audioLoading.percent}%`;
     detail = 'Songs are copied to the computer before they play. Ones you\'ve played recently start right away.';
@@ -250,23 +266,36 @@ function refreshTracks(): Promise<void> {
     const fromDevice = isHardwareActive();
     if (fromDevice) {
       tracksLoading = true;
-      renderTracksTable(currentTracks);
+      renderTracksTable();
+      renderLibraryBrowser();
       setCountLoading('tab-tracks-count', true, 0);
       updateStorageLoading();
     }
     try {
+      const playingId = activeTrack()?.id;
       currentTracks = await bridge.getTracks();
+      if (playQueue) {
+        // Re-point the queue at the fresh track objects, dropping any that are gone
+        const byId = new Map(currentTracks.map(t => [t.id, t]));
+        playQueue = playQueue.map(t => byId.get(t.id)).filter((t): t is Track => !!t);
+        if (playQueue.length === 0) playQueue = null;
+      }
+      const queue = queueTracks();
+      const playingIdx = playingId === undefined ? -1 : queue.findIndex(t => t.id === playingId);
       const bIdx = currentTracks.findIndex(t => t.title === 'The Blue Channel');
-      if (bIdx !== -1 && activeTrackIndex === 0) {
+      if (playingIdx !== -1) {
+        activeTrackIndex = playingIdx;
+      } else if (!playQueue && bIdx !== -1 && activeTrackIndex === 0) {
         activeTrackIndex = bIdx;
-      } else if (currentTracks.length > 0 && (bIdx === -1 || activeTrackIndex >= currentTracks.length)) {
+      } else if (activeTrackIndex >= queue.length) {
         activeTrackIndex = 0;
       }
     } catch (err) {
       console.error('Failed to get tracks:', err);
     } finally {
       tracksLoading = false;
-      renderTracksTable(currentTracks);
+      renderTracksTable();
+      renderLibraryBrowser();
       setCountLoading('tab-tracks-count', false, currentTracks.length);
       updateStorageLoading();
       updateStorageBar();
@@ -294,6 +323,8 @@ function refreshPlaylists(): Promise<void> {
     } finally {
       playlistsLoading = false;
       renderPlaylistsGrid(currentPlaylists);
+      renderLibraryBrowser();
+      if (browseKey === 'playlist') renderTracksTable();
       setCountLoading('tab-playlists-count', false, currentPlaylists.length);
       updateDeviceActivity();
     }
@@ -374,7 +405,131 @@ function updateStorageBar() {
   if (percentEl) percentEl.textContent = `${stats.usedPercent}% Used`;
 }
 
-function renderTracksTable(tracks: Track[]) {
+// ---------- Library browser (manager side): Artists / Albums / Playlists / Genres / All Tracks ----------
+type BrowseKey = LibraryGroupKey | 'playlist' | 'all';
+let browseKey: BrowseKey = 'artist';
+let browseSelection: string | null = null; // group name or playlist id; null = everything
+let lastRenderedTracks: Track[] = []; // the table's rows, in order: ▶ queues this list
+
+interface BrowseEntry {
+  id: string;
+  label: string;
+  sub?: string;
+  tracks: Track[];
+}
+
+const BROWSE_ALL_LABELS: Record<Exclude<BrowseKey, 'all'>, string> = {
+  artist: 'All Artists',
+  album: 'All Albums',
+  playlist: 'All Playlists',
+  genre: 'All Genres',
+};
+
+function browseEntries(): BrowseEntry[] {
+  if (browseKey === 'all') return [];
+  if (browseKey === 'playlist') {
+    return [...currentPlaylists]
+      .sort((a, b) => compareText(a.name, b.name))
+      .map(pl => ({ id: String(pl.id), label: pl.name, tracks: getPlaylistTracks(pl, currentTracks) }));
+  }
+  return groupTracks(currentTracks, browseKey).map(g => {
+    let sub: string | undefined;
+    if (browseKey === 'album') {
+      const artists = new Set(g.tracks.map(t => t.artist));
+      sub = artists.size === 1 ? g.tracks[0].artist : 'Various Artists';
+    }
+    return { id: g.name, label: g.name, sub, tracks: g.tracks };
+  });
+}
+
+/** Tracks for the current browser selection, before the search box is applied */
+function browseBaseTracks(): Track[] {
+  if (browseKey === 'all') return currentTracks;
+  if (browseSelection !== null) {
+    const entry = browseEntries().find(e => e.id === browseSelection);
+    if (entry) return entry.tracks;
+    browseSelection = null; // the selected artist/playlist is gone
+  }
+  // "All Playlists": every track that's in at least one playlist, each once
+  return sortTracksForListing(browseKey === 'playlist' ? tracksInAnyPlaylist() : currentTracks);
+}
+
+function renderLibraryBrowser() {
+  document.querySelectorAll<HTMLButtonElement>('.browse-btn').forEach(btn => {
+    const active = btn.dataset.browse === browseKey;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+
+  const layout = document.getElementById('library-layout');
+  layout?.classList.toggle('no-list', browseKey === 'all');
+  const list = document.getElementById('browse-list');
+  if (!list || browseKey === 'all') return;
+
+  if (tracksLoading) {
+    list.innerHTML = Array.from({ length: 10 }, (_, i) => `
+      <li aria-hidden="true"><span class="browse-skeleton"><span class="skeleton" style="width: ${[70, 50, 85, 60][i % 4]}%"></span></span></li>
+    `).join('');
+    return;
+  }
+
+  // The search box narrows the list too: only names with matching tracks, counted by matches
+  const query = (document.getElementById('track-search-input') as HTMLInputElement)?.value || '';
+  const entries = browseEntries()
+    .map(e => ({ ...e, count: filterTracks(e.tracks, query).length }))
+    .filter(e => !query.trim() || e.count > 0 || e.id === browseSelection);
+  const total = filterTracks(browseKey === 'playlist' ? tracksInAnyPlaylist() : currentTracks, query).length;
+
+  const item = (id: string | null, label: string, count: number, sub?: string, extraClass = '') => `
+    <li>
+      <button type="button" class="browse-item ${extraClass} ${browseSelection === id ? 'selected' : ''}"
+              data-id="${id === null ? '' : escapeHtml(id)}" data-all="${id === null}" title="${escapeHtml(label)}">
+        <span class="browse-item-text">
+          <span class="browse-item-label">${escapeHtml(label)}</span>
+          ${sub ? `<span class="browse-item-sub">${escapeHtml(sub)}</span>` : ''}
+        </span>
+        <span class="browse-item-count">${count}</span>
+      </button>
+    </li>`;
+
+  const allLabel = BROWSE_ALL_LABELS[browseKey];
+  list.innerHTML =
+    item(null, allLabel, total, undefined, 'browse-all') +
+    (entries.length === 0
+      ? `<li class="browse-empty">${query.trim() ? 'No matches' : 'Nothing here yet'}</li>`
+      : entries.map(e => item(e.id, e.label, e.count, e.sub)).join(''));
+}
+
+function tracksInAnyPlaylist(): Track[] {
+  const ids = new Set(currentPlaylists.flatMap(pl => pl.track_ids));
+  return currentTracks.filter(t => ids.has(t.id));
+}
+
+function setupLibraryBrowser() {
+  document.querySelectorAll<HTMLButtonElement>('.browse-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.browse as BrowseKey;
+      if (key === browseKey) return;
+      browseKey = key;
+      browseSelection = null;
+      renderLibraryBrowser();
+      renderTracksTable();
+      const list = document.getElementById('browse-list');
+      if (list) list.scrollTop = 0;
+    });
+  });
+
+  document.getElementById('browse-list')?.addEventListener('click', e => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.browse-item');
+    if (!btn) return;
+    browseSelection = btn.dataset.all === 'true' ? null : btn.dataset.id ?? null;
+    renderLibraryBrowser();
+    renderTracksTable();
+    document.querySelector('#tab-tracks .table-wrapper')?.scrollTo({ top: 0 });
+  });
+}
+
+function renderTracksTable() {
   const tbody = document.getElementById('tracks-table-body');
   if (!tbody) return;
 
@@ -402,10 +557,14 @@ function renderTracksTable(tracks: Track[]) {
   }
 
   const query = (document.getElementById('track-search-input') as HTMLInputElement)?.value || '';
-  const filtered = filterTracks(tracks, query);
+  const filtered = filterTracks(browseBaseTracks(), query);
+  lastRenderedTracks = filtered;
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 24px;">No audio tracks found. Drag & drop MP3s to add some!</td></tr>`;
+    const message = currentTracks.length === 0
+      ? 'No audio tracks found. Drag & drop MP3s to add some!'
+      : 'No tracks match.';
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 24px;">${message}</td></tr>`;
     return;
   }
 
@@ -420,7 +579,7 @@ function renderTracksTable(tracks: Track[]) {
       <td class="col-bitrate">${t.bitrate_kbps} kbps</td>
       <td class="col-actions">
         <button class="btn-table-action" title="Play on Simulated Dell DJ" onclick="playTrackOnDj(${t.id})">▶</button>
-        <button class="btn-table-action delete" title="Delete from Dell DJ" onclick="deleteTrackPrompt(${t.id}, '${escapeHtml(t.title)}')">🗑</button>
+        <button class="btn-table-action delete" title="Delete from Dell DJ" onclick="deleteTrackPrompt(${t.id})">🗑</button>
       </td>
     </tr>
   `).join('');
@@ -522,8 +681,9 @@ function renderLcd(lcd: LcdDisplayState) {
 
     // Track position: e.g. "40 of 60"
     if (trackNumEl) {
-      const total = Math.max(1, currentTracks.length);
-      const current = activeTrackIndex >= 0 && activeTrackIndex < currentTracks.length ? activeTrackIndex + 1 : 1;
+      const queue = queueTracks();
+      const total = Math.max(1, queue.length);
+      const current = activeTrackIndex >= 0 && activeTrackIndex < queue.length ? activeTrackIndex + 1 : 1;
       trackNumEl.textContent = `${current} of ${total}`;
     }
 
@@ -545,19 +705,162 @@ function renderLcd(lcd: LcdDisplayState) {
     viewMenu?.classList.remove('lcd-view-hidden');
     viewSync?.classList.add('lcd-view-hidden');
 
-    const menuList = document.getElementById('lcd-menu-list');
-    if (menuList) {
-      menuList.innerHTML = lcd.menu_items.map((item, idx) => `
-        <li class="${idx === lcd.scroll_index ? 'selected' : ''}">
-          ${idx === lcd.scroll_index ? '&gt; ' : '&nbsp;&nbsp;'}${escapeHtml(item)}
-        </li>
-      `).join('');
-    }
+    renderLcdMenu();
   } else if (lcd.screen_mode === 'transferring') {
     if (modeLabel) modeLabel.textContent = 'USB Transfer';
     viewPlaying?.classList.add('lcd-view-hidden');
     viewMenu?.classList.add('lcd-view-hidden');
     viewSync?.classList.remove('lcd-view-hidden');
+  }
+}
+
+// ---------- Virtual player menu: drill down by category, like the real Dell DJ ----------
+interface MenuItem {
+  label: string;
+  open?: () => MenuLevel; // a sub-list
+  play?: { queue: Track[]; index: number }; // a song
+}
+interface MenuLevel {
+  title: string;
+  items: MenuItem[];
+  index: number;
+}
+
+const LCD_MENU_ROWS = 5; // rows that fit on the 180px screen under the header
+let menuStack: MenuLevel[] = [];
+
+function level(title: string, items: MenuItem[]): MenuLevel {
+  return { title, items: items.length ? items : [{ label: '(Empty)' }], index: 0 };
+}
+
+function tracksLevel(title: string, tracks: Track[]): MenuLevel {
+  return level(title, tracks.map((t, i) => ({ label: t.title, play: { queue: tracks, index: i } })));
+}
+
+/** One artist's songs: all of them, then by album */
+function artistLevel(name: string, tracks: Track[]): MenuLevel {
+  const albums = groupTracks(tracks, 'album');
+  return level(name, [
+    { label: 'All Tracks', open: () => tracksLevel(name, tracks) },
+    ...albums.map(a => ({ label: a.name, open: () => tracksLevel(a.name, a.tracks) })),
+  ]);
+}
+
+function artistsLevel(title: string, tracks: Track[]): MenuLevel {
+  return level(title, groupTracks(tracks, 'artist').map(g => ({
+    label: g.name,
+    open: () => artistLevel(g.name, g.tracks),
+  })));
+}
+
+// Device order: Playlists first (the manager's browser leads with Artists instead)
+function rootMenu(): MenuLevel {
+  return level('Music Library', [
+    {
+      label: 'Playlists',
+      open: () => level('Playlists', [...currentPlaylists]
+        .sort((a, b) => compareText(a.name, b.name))
+        .map(pl => ({ label: pl.name, open: () => tracksLevel(pl.name, getPlaylistTracks(pl, currentTracks)) }))),
+    },
+    {
+      label: 'Albums',
+      open: () => level('Albums', groupTracks(currentTracks, 'album')
+        .map(g => ({ label: g.name, open: () => tracksLevel(g.name, g.tracks) }))),
+    },
+    { label: 'Artists', open: () => artistsLevel('Artists', currentTracks) },
+    {
+      label: 'Genres',
+      open: () => level('Genres', groupTracks(currentTracks, 'genre')
+        .map(g => ({ label: g.name, open: () => artistsLevel(g.name, g.tracks) }))),
+    },
+    {
+      label: 'All Tracks',
+      open: () => tracksLevel('All Tracks', [...currentTracks].sort((a, b) => compareText(a.title, b.title))),
+    },
+    {
+      label: 'Settings',
+      open: () => level('Settings', [
+        { label: `Owner: ${currentStatus?.owner_name ?? '–'}` },
+        { label: `Firmware: ${currentStatus?.firmware_version ?? '–'}` },
+        { label: `Tracks: ${currentTracks.length}` },
+      ]),
+    },
+  ]);
+}
+
+function currentMenu(): MenuLevel {
+  if (menuStack.length === 0) menuStack = [rootMenu()];
+  return menuStack[menuStack.length - 1];
+}
+
+function renderLcdMenu() {
+  const menu = currentMenu();
+  const header = document.getElementById('lcd-menu-header');
+  if (header) {
+    const pos = menu.items.length > LCD_MENU_ROWS ? `${menu.index + 1}/${menu.items.length}` : '';
+    header.innerHTML = `<span class="lcd-menu-title">${escapeHtml(menu.title)}</span><span class="lcd-menu-pos">${pos}</span>`;
+  }
+  const list = document.getElementById('lcd-menu-list');
+  if (!list) return;
+  const { start, end } = visibleWindow(menu.items.length, menu.index, LCD_MENU_ROWS);
+  list.innerHTML = menu.items.slice(start, end).map((item, i) => {
+    const selected = start + i === menu.index;
+    return `
+      <li class="${selected ? 'selected' : ''}">
+        <span class="lcd-menu-label">${selected ? '&gt; ' : '&nbsp;&nbsp;'}${escapeHtml(item.label)}</span>
+        ${item.open ? '<span class="lcd-menu-arrow">›</span>' : ''}
+      </li>`;
+  }).join('');
+}
+
+/** Show the menu: at the top level, or (from Now Playing) the list you were last browsing */
+async function openMenu(toRoot: boolean) {
+  if (toRoot) menuStack = [];
+  currentMenu();
+  currentLcdState = await bridge.controlLcd('menu_mode');
+  renderLcd(currentLcdState);
+}
+
+function menuMove(delta: number) {
+  const menu = currentMenu();
+  menu.index = Math.min(Math.max(menu.index + delta, 0), menu.items.length - 1);
+  renderLcdMenu();
+}
+
+/** Jump to the next item starting with `letter` (wraps), for typing on the roller */
+function menuJumpToLetter(letter: string) {
+  const menu = currentMenu();
+  const n = menu.items.length;
+  const l = letter.toLowerCase();
+  for (let step = 1; step <= n; step++) {
+    const i = (menu.index + step) % n;
+    if (menu.items[i].label.trim().toLowerCase().startsWith(l)) {
+      menu.index = i;
+      renderLcdMenu();
+      return;
+    }
+  }
+}
+
+async function menuSelect() {
+  const menu = currentMenu();
+  const item = menu.items[menu.index];
+  if (!item) return;
+  if (item.open) {
+    menuStack.push(item.open());
+    renderLcdMenu();
+  } else if (item.play) {
+    await playFromQueue(item.play.queue, item.play.index);
+  }
+}
+
+async function menuBack() {
+  if (menuStack.length > 1) {
+    menuStack.pop();
+    renderLcdMenu();
+  } else {
+    currentLcdState = await bridge.controlLcd('now_playing_mode');
+    renderLcd(currentLcdState);
   }
 }
 
@@ -567,7 +870,7 @@ function startPlaybackTicker() {
 
   playbackInterval = setInterval(() => {
     if (currentLcdState && currentLcdState.is_playing && currentLcdState.screen_mode === 'now_playing') {
-      const active = currentTracks[activeTrackIndex];
+      const active = activeTrack();
       if (active && usesRealAudio(active)) {
         // Real audio drives the clock; the audio element's 'ended' event advances the track.
         // While the song is still being copied, the clock holds at 0.
@@ -647,7 +950,7 @@ function stopDeviceAudio() {
  * otherwise pause. `delayMs` debounces scrolling through tracks so each one isn't copied.
  */
 function syncDeviceAudio(delayMs: number = 0) {
-  const active = currentTracks[activeTrackIndex];
+  const active = activeTrack();
   const playing = !!currentLcdState?.is_playing;
   if (!active || !isHardwareActive()) {
     deviceAudio.pause();
@@ -712,7 +1015,7 @@ async function loadWantedAudio() {
       audioUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
       deviceAudio.src = audioUrl;
       audioTrackId = id;
-      if (currentLcdState?.is_playing && currentTracks[activeTrackIndex]?.id === id) {
+      if (currentLcdState?.is_playing && activeTrack()?.id === id) {
         await deviceAudio.play().catch(err => {
           showToast(`Couldn't start playback: ${err}`, 'error');
         });
@@ -753,19 +1056,28 @@ async function togglePlayPause() {
 }
 
 // Global actions exposed to HTML onclick
+/** Start `queue[index]` and make `queue` what next/previous step through */
+async function playFromQueue(queue: Track[], index: number) {
+  const track = queue[index];
+  if (!track) return;
+  playQueue = queue;
+  activeTrackIndex = index;
+  // An explicit play retries a track whose copy failed before
+  if (failedAudioTrackId === track.id) failedAudioTrackId = null;
+  currentLcdState = await bridge.controlLcd('select_track', track.id.toString());
+  renderLcd(currentLcdState);
+  syncDeviceAudio();
+}
+
+// ▶ in the table: queue the rows as shown (the selected album/artist/playlist, after search)
 (window as any).playTrackOnDj = async (trackId: number) => {
-  const track = currentTracks.find(t => t.id === trackId);
-  if (track) {
-    activeTrackIndex = currentTracks.indexOf(track);
-    // An explicit play retries a track whose copy failed before
-    if (failedAudioTrackId === trackId) failedAudioTrackId = null;
-    currentLcdState = await bridge.controlLcd('select_track', trackId.toString());
-    renderLcd(currentLcdState);
-    syncDeviceAudio();
-  }
+  const queue = [...lastRenderedTracks];
+  const index = queue.findIndex(t => t.id === trackId);
+  if (index !== -1) await playFromQueue(queue, index);
 };
 
-(window as any).deleteTrackPrompt = async (trackId: number, title: string) => {
+(window as any).deleteTrackPrompt = async (trackId: number) => {
+  const title = currentTracks.find(t => t.id === trackId)?.title ?? 'this track';
   if (confirm(`Are you sure you want to delete "${title}" from your Dell Digital Jukebox?`)) {
     try {
       await bridge.deleteTrack(trackId);
@@ -792,9 +1104,10 @@ async function togglePlayPause() {
 const SKIP_SETTLE_MS = 600;
 
 (window as any).nextTrack = async (opts?: { auto?: boolean }) => {
-  if (currentTracks.length === 0) return;
-  activeTrackIndex = (activeTrackIndex + 1) % currentTracks.length;
-  const nextTrack = currentTracks[activeTrackIndex];
+  const queue = queueTracks();
+  if (queue.length === 0) return;
+  activeTrackIndex = (activeTrackIndex + 1) % queue.length;
+  const nextTrack = queue[activeTrackIndex];
   if (nextTrack) {
     currentLcdState = await bridge.controlLcd('select_track', nextTrack.id.toString());
     renderLcd(currentLcdState);
@@ -803,9 +1116,10 @@ const SKIP_SETTLE_MS = 600;
 };
 
 (window as any).prevTrack = async () => {
-  if (currentTracks.length === 0) return;
-  activeTrackIndex = (activeTrackIndex - 1 + currentTracks.length) % currentTracks.length;
-  const prevTrack = currentTracks[activeTrackIndex];
+  const queue = queueTracks();
+  if (queue.length === 0) return;
+  activeTrackIndex = (activeTrackIndex - 1 + queue.length) % queue.length;
+  const prevTrack = queue[activeTrackIndex];
   if (prevTrack) {
     currentLcdState = await bridge.controlLcd('select_track', prevTrack.id.toString());
     renderLcd(currentLcdState);
@@ -842,8 +1156,11 @@ function setupEventListeners() {
 
   const searchInput = document.getElementById('track-search-input');
   searchInput?.addEventListener('input', () => {
-    renderTracksTable(currentTracks);
+    renderTracksTable();
+    renderLibraryBrowser();
   });
+
+  setupLibraryBrowser();
 
   // Hardware Physical Buttons
   document.getElementById('hw-btn-play')?.addEventListener('click', async () => {
@@ -858,14 +1175,17 @@ function setupEventListeners() {
     (window as any).prevTrack();
   });
 
+  // Home: top of the menu. Back: up one level, or from Now Playing to the list you came from.
   document.getElementById('hw-btn-home')?.addEventListener('click', async () => {
-    currentLcdState = await bridge.controlLcd('menu_mode');
-    renderLcd(currentLcdState);
+    await openMenu(true);
   });
 
   document.getElementById('hw-btn-back')?.addEventListener('click', async () => {
-    currentLcdState = await bridge.controlLcd('now_playing_mode');
-    renderLcd(currentLcdState);
+    if (currentLcdState?.screen_mode === 'menu') {
+      await menuBack();
+    } else {
+      await openMenu(false);
+    }
   });
 
   // The Iconic Dell DJ Roller Barrel Scrolling & Tactile Controller
@@ -1115,15 +1435,17 @@ function setupScrollWheelController() {
       } else {
         await (window as any).prevTrack();
       }
-    } else {
-      if (direction === 'down') {
-        currentLcdState = await bridge.controlLcd('scroll_down');
-      } else {
-        currentLcdState = await bridge.controlLcd('scroll_up');
-      }
-      renderLcd(currentLcdState);
+    } else if (currentLcdState?.screen_mode === 'menu') {
+      // Spinning quickly speeds up: steps within 120ms of each other move further
+      const now = Date.now();
+      rollerStreak = now - lastRollerStep < 120 ? rollerStreak + 1 : 0;
+      lastRollerStep = now;
+      const stride = rollerStreak > 12 ? 10 : rollerStreak > 5 ? 3 : 1;
+      menuMove(direction === 'down' ? stride : -stride);
     }
   };
+  let lastRollerStep = 0;
+  let rollerStreak = 0;
 
   // 1. Mouse Wheel Scrolling
   barrel.addEventListener('wheel', async (e: WheelEvent) => {
@@ -1196,14 +1518,13 @@ function setupScrollWheelController() {
     audio.playPressClick();
 
     if (currentLcdState?.screen_mode === 'menu') {
-      currentLcdState = await bridge.controlLcd('now_playing_mode');
-      renderLcd(currentLcdState);
+      await menuSelect();
     } else {
       await togglePlayPause();
     }
   });
 
-  // 4. Keyboard Navigation (Arrow Keys + Enter/Space)
+  // 4. Keyboard Navigation (Arrow Keys + Enter/Space; letters jump through menu lists)
   barrel.addEventListener('keydown', async (e: KeyboardEvent) => {
     backlight?.wake();
     if (e.key === 'ArrowUp') {
@@ -1218,11 +1539,16 @@ function setupScrollWheelController() {
       e.preventDefault();
       audio.playPressClick();
       if (currentLcdState?.screen_mode === 'menu') {
-        currentLcdState = await bridge.controlLcd('now_playing_mode');
-        renderLcd(currentLcdState);
+        await menuSelect();
       } else {
         await togglePlayPause();
       }
+    } else if (e.key === 'Backspace' || e.key === 'Escape') {
+      e.preventDefault();
+      if (currentLcdState?.screen_mode === 'menu') await menuBack();
+    } else if (/^[a-z0-9]$/i.test(e.key) && currentLcdState?.screen_mode === 'menu') {
+      e.preventDefault();
+      menuJumpToLetter(e.key);
     }
   });
 }

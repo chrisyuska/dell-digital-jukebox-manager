@@ -136,6 +136,68 @@ export function filterTracks(tracks: Track[], query: string): Track[] {
   );
 }
 
+/** Fields the library can be browsed by */
+export type LibraryGroupKey = 'artist' | 'album' | 'genre';
+
+export interface LibraryGroup {
+  name: string;
+  tracks: Track[];
+}
+
+const UNKNOWN_LABELS: Record<LibraryGroupKey, string> = {
+  artist: 'Unknown Artist',
+  album: 'Unknown Album',
+  genre: 'Unknown Genre',
+};
+
+/** Case-insensitive, number-aware comparison ("Track 2" before "Track 10") */
+export function compareText(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+}
+
+/** The name a track is filed under for `key`, with blanks shown as "Unknown …" */
+export function groupLabel(track: Track, key: LibraryGroupKey): string {
+  const value = (track[key] ?? '').trim();
+  return value || UNKNOWN_LABELS[key];
+}
+
+/** Library order: artist, then album, then track number, then title */
+export function sortTracksForListing(tracks: Track[]): Track[] {
+  return [...tracks].sort(
+    (a, b) =>
+      compareText(groupLabel(a, 'artist'), groupLabel(b, 'artist')) ||
+      compareText(groupLabel(a, 'album'), groupLabel(b, 'album')) ||
+      (a.track_nr || 0) - (b.track_nr || 0) ||
+      compareText(a.title, b.title)
+  );
+}
+
+/** Group tracks by artist, album or genre: groups sorted by name ("Unknown …" last), tracks in library order */
+export function groupTracks(tracks: Track[], key: LibraryGroupKey): LibraryGroup[] {
+  const groups = new Map<string, Track[]>();
+  for (const t of tracks) {
+    const name = groupLabel(t, key);
+    const list = groups.get(name);
+    if (list) list.push(t);
+    else groups.set(name, [t]);
+  }
+  const unknown = UNKNOWN_LABELS[key];
+  return [...groups.entries()]
+    .sort(([a], [b]) => (a === unknown ? 1 : 0) - (b === unknown ? 1 : 0) || compareText(a, b))
+    .map(([name, list]) => ({ name, tracks: sortTracksForListing(list) }));
+}
+
+/**
+ * Which rows of a list to show in a fixed-height view (e.g. the LCD) so `index` stays visible,
+ * keeping the selection off the edges where possible. Returns [start, end) bounds.
+ */
+export function visibleWindow(length: number, index: number, rows: number): { start: number; end: number } {
+  if (length <= rows) return { start: 0, end: length };
+  const clamped = Math.min(Math.max(index, 0), length - 1);
+  const start = Math.min(Math.max(clamped - Math.floor(rows / 2), 0), length - rows);
+  return { start, end: start + rows };
+}
+
 /**
  * Calculate Dell DJ storage breakdown stats
  */
