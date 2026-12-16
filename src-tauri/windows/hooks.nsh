@@ -4,16 +4,29 @@
 !macro NSIS_HOOK_PREINSTALL
   ; Close any running instances of the app or njb helper processes so files aren't locked during install/update
   DetailPrint "Stopping existing Dell DJ processes..."
-  ExecWait 'cmd.exe /c taskkill /F /IM "Dell Digital Jukebox Manager.exe" /T >nul 2>&1' $0
-  ExecWait 'cmd.exe /c taskkill /F /IM "dell-dj-server.exe" /T >nul 2>&1' $0
-  ExecWait 'cmd.exe /c taskkill /F /IM "njb-*.exe" /T >nul 2>&1' $0
-  ExecWait 'cmd.exe /c taskkill /F /IM "wdi-simple.exe" /T >nul 2>&1' $0
-  Sleep 1500
+  ; The main binary is named after the Cargo package (dell-dj-manager.exe), not the productName.
+  ; Kill it first: it polls the device every 5s and keeps spawning njb-*.exe helpers that load binaries\libusb0.dll.
+  ExecWait 'cmd.exe /c taskkill /F /T /IM "dell-dj-manager.exe" >nul 2>&1' $0
+  ExecWait 'cmd.exe /c taskkill /F /T /IM "Dell Digital Jukebox Manager.exe" >nul 2>&1' $0
+  ExecWait 'cmd.exe /c taskkill /F /T /IM "dell-dj-server.exe" >nul 2>&1' $0
+  ; /IM does not reliably expand wildcards; the IMAGENAME filter does
+  ExecWait 'cmd.exe /c taskkill /F /FI "IMAGENAME eq njb-*" >nul 2>&1' $0
+  ExecWait 'cmd.exe /c taskkill /F /IM "wdi-simple.exe" >nul 2>&1' $0
 
-  ; Try deleting old libusb0.dll if present to release any dangling handle or confirm it is writable
-  IfFileExists "$INSTDIR\binaries\libusb0.dll" 0 done_pre_cleanup
-    Delete /REBOOTOK "$INSTDIR\binaries\libusb0.dll"
-  done_pre_cleanup:
+  ; Wait up to ~10s for libusb0.dll to be released (a helper blocked in USB I/O can take a while to exit).
+  ; Never use Delete /REBOOTOK here: it schedules the path for deletion at reboot, which would then
+  ; delete the NEW libusb0.dll this installer writes and break every njb tool after the next restart.
+  StrCpy $0 0
+  wait_libusb_unlock:
+    IfFileExists "$INSTDIR\binaries\libusb0.dll" 0 libusb_unlocked
+    ClearErrors
+    Delete "$INSTDIR\binaries\libusb0.dll"
+    IfErrors 0 libusb_unlocked
+    IntOp $0 $0 + 1
+    IntCmp $0 20 libusb_unlocked
+    Sleep 500
+    Goto wait_libusb_unlock
+  libusb_unlocked:
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL

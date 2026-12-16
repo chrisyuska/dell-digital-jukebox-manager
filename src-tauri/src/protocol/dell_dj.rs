@@ -4,10 +4,20 @@ use crate::protocol::simulator::SIMULATOR;
 use id3::{Tag, TagLike};
 use once_cell::sync::Lazy;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// Global USB mutex to serialize libnjb command execution and prevent device-busy conflicts
 static NJB_MUTEX: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+
+/// Set when an njb helper timed out. The device is then usually stuck mid-transfer, and every further
+/// helper would hang the same way (and be unkillable), so njb commands are paused until the device
+/// disconnects. Cleared by `get_status` when it sees the device gone.
+static NJB_WEDGED: AtomicBool = AtomicBool::new(false);
+
+/// How often to retry reading device info (handshake/owner/usage) after a failed attempt
+const DEVICE_INFO_RETRY: Duration = Duration::from_secs(30);
 
 /// Cached hardware data to avoid repeated USB traffic and allow graceful retry/recovery
 static HARDWARE_CACHE: Lazy<Mutex<HardwareCache>> = Lazy::new(|| Mutex::new(HardwareCache::default()));
@@ -45,6 +55,11 @@ struct HardwareCache {
     model_name: Option<String>,
     total_space_mb: Option<u64>,
     free_space_mb: Option<u64>,
+    battery_percent: Option<u8>,
+    is_charging: Option<bool>,
+    /// Device info (handshake/owner/usage) has been read since the device connected
+    info_loaded: bool,
+    last_info_attempt: Option<Instant>,
 }
 
 #[allow(dead_code)]
@@ -120,23 +135,6 @@ impl DjManager {
             {
                 log_debug("is_hardware_connected: matched device via lsusb");
                 return true;
-            }
-        }
-
-        // Tertiary check via njb-handshake on Linux
-        #[cfg(target_os = "linux")]
-        {
-            if let Ok(output) = hidden_command("njb-handshake").output() {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                if stdout.contains("Found")
-                    || stdout.contains("Product name:")
-                    || stdout.contains("Dell")
-                    || stdout.contains("Firmware:")
-                    || stdout.contains("Handshake returned")
-                {
-                    log_debug("is_hardware_connected: matched device via njb-handshake");
-                    return true;
-                }
             }
         }
 
@@ -225,20 +223,96 @@ impl DjManager {
         None
     }
 
+    /// How long an njb helper may run before it is killed. Listing a large library takes a while;
+    /// everything else is a handful of small USB transactions.
+    fn njb_timeout(program: &str) -> Duration {
+        match program {
+            "njb-tracks" | "njb-playlists" => Duration::from_secs(180),
+            _ => Duration::from_secs(15),
+        }
+    }
+
+    /// Run a command, capturing its output, and kill it if it runs past `timeout`.
+    /// Returns Ok(None) on timeout.
+    fn output_with_timeout(
+        mut cmd: std::process::Command,
+        timeout: Duration,
+    ) -> std::io::Result<Option<std::process::Output>> {
+        use std::io::Read;
+        use std::process::Stdio;
+
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd.spawn()?;
+
+        // Drain both pipes on their own threads so a chatty child can't block on a full pipe
+        let mut stdout = child.stdout.take();
+        let mut stderr = child.stderr.take();
+        let out_reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(s) = stdout.as_mut() {
+                let _ = s.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let err_reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(s) = stderr.as_mut() {
+                let _ = s.read_to_end(&mut buf);
+            }
+            buf
+        });
+
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = child.try_wait()? {
+                let stdout = out_reader.join().unwrap_or_default();
+                let stderr = err_reader.join().unwrap_or_default();
+                return Ok(Some(std::process::Output { status, stdout, stderr }));
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                // Don't block on wait(): a helper stuck inside a USB driver call can't exit until the
+                // device is unplugged. Reap it in the background instead (the reader threads end with it).
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return Ok(None);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// Run an njb command with NJB_MUTEX held and UTF-8 environment variable set
     fn run_njb(program: &str, args: &[&str]) -> Option<std::process::Output> {
         let tool_path = Self::resolve_njb_tool(program)?;
         let _guard = NJB_MUTEX.lock().unwrap();
+        let full_cmd = format!("{} {}", program, args.join(" "));
+        if NJB_WEDGED.load(Ordering::SeqCst) {
+            log_debug(format!(
+                "run_njb '{}' skipped: an earlier njb command hung; unplug and reconnect the device",
+                full_cmd
+            ));
+            return None;
+        }
         // Give the USB bus 50ms to settle between commands
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50));
         let mut cmd = hidden_command(tool_path.to_str().unwrap_or(program));
         cmd.env("LANG", "en_US.UTF-8");
         for arg in args {
             cmd.arg(arg);
         }
-        let full_cmd = format!("{} {}", program, args.join(" "));
-        match cmd.output() {
-            Ok(output) => {
+        let timeout = Self::njb_timeout(program);
+        match Self::output_with_timeout(cmd, timeout) {
+            Ok(None) => {
+                NJB_WEDGED.store(true, Ordering::SeqCst);
+                log_debug(format!(
+                    "run_njb '{}' timed out after {}s and was killed; pausing njb commands until the device is reconnected",
+                    full_cmd,
+                    timeout.as_secs()
+                ));
+                None
+            }
+            Ok(Some(output)) => {
                 let stdout_preview = String::from_utf8_lossy(&output.stdout);
                 let stderr_preview = String::from_utf8_lossy(&output.stderr);
                 let first_stdout = stdout_preview.lines().next().unwrap_or("<empty>");
@@ -265,6 +339,83 @@ impl DjManager {
             || Self::resolve_njb_tool("njb-getowner").is_some()
     }
 
+    /// Forget per-connection state once the device is unplugged, so the next connection
+    /// re-reads device info and njb commands are allowed again.
+    fn reset_connection_state() {
+        if NJB_WEDGED.swap(false, Ordering::SeqCst) {
+            log_debug("device disconnected: resuming njb commands");
+        }
+        let mut cache = HARDWARE_CACHE.lock().unwrap();
+        cache.info_loaded = false;
+        cache.last_info_attempt = None;
+    }
+
+    /// Mark device info stale so the next status poll re-reads it (e.g. free space after an upload)
+    fn invalidate_device_info() {
+        let mut cache = HARDWARE_CACHE.lock().unwrap();
+        cache.info_loaded = false;
+        cache.last_info_attempt = None;
+    }
+
+    /// Read handshake, owner and usage from the device into HARDWARE_CACHE
+    fn refresh_device_info() {
+        HARDWARE_CACHE.lock().unwrap().last_info_attempt = Some(Instant::now());
+
+        let mut handshake_ok = false;
+        let mut model_name = None;
+        let mut firmware = None;
+        let mut battery = None;
+        let mut charging = None;
+        if let Some(hs_out) = Self::run_njb("njb-handshake", &[]) {
+            handshake_ok = hs_out.status.success();
+            let hs_str = String::from_utf8_lossy(&hs_out.stdout);
+            let (prod, fw, bat, chg) = Self::parse_handshake_output(&hs_str);
+            model_name = prod.map(|p| format!("{} (Hardware Connected)", p));
+            firmware = fw;
+            battery = bat;
+            charging = chg;
+        }
+
+        let owner = Self::run_njb("njb-getowner", &[]).and_then(|out| {
+            Self::extract_owner_from_getowner_output(&String::from_utf8_lossy(&out.stdout))
+        });
+
+        let mut total_mb = None;
+        let mut free_mb = None;
+        if let Some(usage_out) = Self::run_njb("njb-getusage", &[]) {
+            for line in String::from_utf8_lossy(&usage_out.stdout).lines() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("Total bytes on jukebox:") {
+                    total_mb = Self::extract_mb_from_usage_line(trimmed);
+                } else if trimmed.starts_with("Free bytes on jukebox:") {
+                    free_mb = Self::extract_mb_from_usage_line(trimmed);
+                }
+            }
+        }
+
+        // Pick a capacity-specific name when the handshake only gave the generic one
+        if model_name.as_deref() == Some("Dell Digital Jukebox (Hardware Connected)") {
+            if let Some(total) = total_mb {
+                model_name = Some(if total <= 16_500 {
+                    "Dell Digital Jukebox 15GB (Hardware Connected)".to_string()
+                } else {
+                    "Dell Digital Jukebox 20GB (Hardware Connected)".to_string()
+                });
+            }
+        }
+
+        let mut cache = HARDWARE_CACHE.lock().unwrap();
+        if model_name.is_some() { cache.model_name = model_name; }
+        if firmware.is_some() { cache.firmware_version = firmware; }
+        if battery.is_some() { cache.battery_percent = battery; }
+        if charging.is_some() { cache.is_charging = charging; }
+        if owner.is_some() { cache.owner_name = owner; }
+        if total_mb.is_some() { cache.total_space_mb = total_mb; }
+        if free_mb.is_some() { cache.free_space_mb = free_mb; }
+        cache.info_loaded = handshake_ok;
+        log_debug(format!("refresh_device_info: handshake {}", if handshake_ok { "ok" } else { "failed; will retry" }));
+    }
+
     /// Get current device status (either physical hardware or simulated)
     pub fn get_status(force_simulation: bool) -> DeviceStatus {
         let hardware_connected = Self::is_hardware_connected();
@@ -286,96 +437,37 @@ impl DjManager {
                 connection_mode: "Hardware (USB PDE Protocol)".to_string(),
             };
 
-            // If libnjb-tools is installed, query njb-handshake, njb-getowner & njb-getusage
+            // Device info (handshake/owner/usage) is read once per connection, not on every status poll:
+            // each njb call is a USB transaction, and the UI polls status every 5s.
             if Self::has_system_libnjb() {
-                // Check cache first
-                let (cached_owner, cached_fw, cached_model, cached_tot, cached_free, cached_tracks_count, cached_pl_count) = {
+                let should_query = {
                     let cache = HARDWARE_CACHE.lock().unwrap();
-                    (
-                        cache.owner_name.clone(),
-                        cache.firmware_version.clone(),
-                        cache.model_name.clone(),
-                        cache.total_space_mb,
-                        cache.free_space_mb,
-                        cache.tracks.len(),
-                        cache.playlists.len(),
-                    )
+                    !cache.info_loaded
+                        && cache
+                            .last_info_attempt
+                            .map_or(true, |t| t.elapsed() >= DEVICE_INFO_RETRY)
                 };
-
-                if let Some(o) = cached_owner { status.owner_name = o; }
-                if let Some(f) = cached_fw { status.firmware_version = f; }
-                if let Some(m) = cached_model { status.model_name = m; }
-                if let Some(t) = cached_tot { status.total_space_mb = t; }
-                if let Some(fr) = cached_free { status.free_space_mb = fr; }
-                if cached_tracks_count > 0 { status.tracks_count = cached_tracks_count; }
-                if cached_pl_count > 0 { status.playlists_count = cached_pl_count; }
-
-                // 1. Query handshake for product name, firmware, battery level, charging
-                if let Some(hs_out) = Self::run_njb("njb-handshake", &[]) {
-                    let hs_str = String::from_utf8_lossy(&hs_out.stdout);
-                    let (prod, fw, bat, chg) = Self::parse_handshake_output(&hs_str);
-                    if let Some(p) = prod {
-                        status.model_name = format!("{} (Hardware Connected)", p);
-                    }
-                    if let Some(f) = fw {
-                        status.firmware_version = f;
-                    }
-                    if let Some(b) = bat {
-                        status.battery_percent = b;
-                    }
-                    if let Some(c) = chg {
-                        status.is_charging = c;
-                    }
+                if should_query {
+                    Self::refresh_device_info();
                 }
 
-                // 2. Query actual owner string from device
-                if let Some(owner_out) = Self::run_njb("njb-getowner", &[]) {
-                    let out_str = String::from_utf8_lossy(&owner_out.stdout);
-                    if let Some(owner) = Self::extract_owner_from_getowner_output(&out_str) {
-                        status.owner_name = owner.clone();
-                        let mut cache = HARDWARE_CACHE.lock().unwrap();
-                        cache.owner_name = Some(owner);
-                    }
-                }
-
-                // 3. Query actual disk capacity and free space from device HD
-                if let Some(usage_out) = Self::run_njb("njb-getusage", &[]) {
-                    let out_str = String::from_utf8_lossy(&usage_out.stdout);
-                    for line in out_str.lines() {
-                        let trimmed = line.trim();
-                        if trimmed.starts_with("Total bytes on jukebox:") {
-                            if let Some(mb) = Self::extract_mb_from_usage_line(trimmed) {
-                                status.total_space_mb = mb;
-                            }
-                        } else if trimmed.starts_with("Free bytes on jukebox:") {
-                            if let Some(mb) = Self::extract_mb_from_usage_line(trimmed) {
-                                status.free_space_mb = mb;
-                            }
-                        }
-                    }
-                }
-
-                // 4. Update model name capacity if it's the generic name
-                if status.model_name == "Dell Digital Jukebox (Hardware Connected)" {
-                    if status.total_space_mb <= 16_500 {
-                        status.model_name = "Dell Digital Jukebox 15GB (Hardware Connected)".to_string();
-                    } else {
-                        status.model_name = "Dell Digital Jukebox 20GB (Hardware Connected)".to_string();
-                    }
-                }
-
-                // Update cache with latest status
-                {
-                    let mut cache = HARDWARE_CACHE.lock().unwrap();
-                    cache.firmware_version = Some(status.firmware_version.clone());
-                    cache.model_name = Some(status.model_name.clone());
-                    cache.total_space_mb = Some(status.total_space_mb);
-                    cache.free_space_mb = Some(status.free_space_mb);
-                }
+                let cache = HARDWARE_CACHE.lock().unwrap();
+                if let Some(o) = &cache.owner_name { status.owner_name = o.clone(); }
+                if let Some(f) = &cache.firmware_version { status.firmware_version = f.clone(); }
+                if let Some(m) = &cache.model_name { status.model_name = m.clone(); }
+                if let Some(t) = cache.total_space_mb { status.total_space_mb = t; }
+                if let Some(fr) = cache.free_space_mb { status.free_space_mb = fr; }
+                if let Some(b) = cache.battery_percent { status.battery_percent = b; }
+                if let Some(c) = cache.is_charging { status.is_charging = c; }
+                if !cache.tracks.is_empty() { status.tracks_count = cache.tracks.len(); }
+                if !cache.playlists.is_empty() { status.playlists_count = cache.playlists.len(); }
             }
 
             status
         } else {
+            if !hardware_connected {
+                Self::reset_connection_state();
+            }
             // Simulator path
             let sim = SIMULATOR.lock().unwrap();
             sim.status.clone()
@@ -526,6 +618,7 @@ impl DjManager {
 
             // Invalidate track cache to force fresh reload
             drop(_guard);
+            Self::invalidate_device_info();
             let mut cache = HARDWARE_CACHE.lock().unwrap();
             cache.tracks.clear();
 
@@ -585,6 +678,7 @@ impl DjManager {
             }
 
             drop(_guard);
+            Self::invalidate_device_info();
             let mut cache = HARDWARE_CACHE.lock().unwrap();
             cache.tracks.retain(|t| t.id != track_id);
             return Ok(());
