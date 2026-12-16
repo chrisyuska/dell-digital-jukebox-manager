@@ -37,6 +37,7 @@ test('every bridge method calls its Rust command with the argument names the com
   await bridge.deleteTrack(10);
   await bridge.setOwnerName("Pat's DJ");
   await bridge.deletePlaylist(7);
+  await bridge.setPlaylistTracks(7, [10, 12]);
   await bridge.controlLcd('menu_mode');
   await bridge.controlLcd('select_track', '10');
   await bridge.getTrackAudio(10);
@@ -48,6 +49,7 @@ test('every bridge method calls its Rust command with the argument names the com
   assert.deepEqual(sent('delete_track_file'), [{ trackId: 10 }]);
   assert.deepEqual(sent('set_device_owner'), [{ ownerName: "Pat's DJ" }]);
   assert.deepEqual(sent('delete_playlist_by_id'), [{ id: 7 }]);
+  assert.deepEqual(sent('set_playlist_tracks'), [{ id: 7, trackIds: [10, 12] }]);
   assert.deepEqual(sent('control_lcd'), [{ action: 'menu_mode', param: undefined }, { action: 'select_track', param: '10' }]);
   assert.deepEqual(sent('get_track_audio'), [{ trackId: 10 }]);
   assert.deepEqual(sent('start_backup'), [{ trackIds: [1, 2], dest: '/music/backup', exportPlaylists: true }]);

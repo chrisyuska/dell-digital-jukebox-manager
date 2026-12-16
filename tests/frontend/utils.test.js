@@ -8,6 +8,8 @@ import {
   filterTracks,
   calculateStorage,
   getPlaylistTracks,
+  addToPlaylistIds,
+  removeFromPlaylistIds,
   getBatteryBars,
   calculateMarqueeDuration,
   formatTrackLength,
@@ -174,6 +176,18 @@ test('calculateStorage correctly breaks down audio, system, and free space', () 
   assert.equal(edgeStats.known, false);
   assert.equal(edgeStats.totalMb, 1);
   assert.equal(edgeStats.freeMb, 0);
+});
+
+test('addToPlaylistIds appends new songs in order and skips ones already there', () => {
+  assert.deepEqual(addToPlaylistIds([1, 2, 3], [5, 2, 4, 5]), { ids: [1, 2, 3, 5, 4], added: 2 });
+  assert.deepEqual(addToPlaylistIds([], [7, 8]), { ids: [7, 8], added: 2 });
+  assert.deepEqual(addToPlaylistIds([1], [1]), { ids: [1], added: 0 });
+});
+
+test('removeFromPlaylistIds drops the given songs and keeps the order of the rest', () => {
+  assert.deepEqual(removeFromPlaylistIds([4, 1, 9, 2], new Set([1, 2])), [4, 9]);
+  assert.deepEqual(removeFromPlaylistIds([4, 1], [7]), [4, 1]);
+  assert.deepEqual(removeFromPlaylistIds([], [1]), []);
 });
 
 test('getPlaylistTracks resolves track IDs preserving playlist order and skipping missing tracks', () => {

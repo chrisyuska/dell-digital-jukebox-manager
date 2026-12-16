@@ -9,6 +9,8 @@ import {
   filterTracks,
   calculateStorage,
   getPlaylistTracks,
+  addToPlaylistIds,
+  removeFromPlaylistIds,
   getBatteryBars,
   calculateMarqueeDuration,
   formatTrackLength,
@@ -477,6 +479,16 @@ type BrowseKey = LibraryGroupKey | 'playlist' | 'all';
 let browseKey: BrowseKey = 'artist';
 let browseSelection: string | null = null; // group name or playlist id; null = everything
 let lastRenderedTracks: Track[] = []; // the table's rows, in order: ▶ queues this list
+// Ticked songs, in the order they were ticked. Kept while browsing, so songs from several
+// artists or albums can be gathered into one playlist.
+const selectedTrackIds = new Set<number>();
+let selectionAnchorId: number | null = null; // the last ticked row, for shift-click ranges
+
+/** The playlist the table is showing, if it's showing one */
+function viewedPlaylist(): Playlist | undefined {
+  if (browseKey !== 'playlist' || browseSelection === null) return undefined;
+  return currentPlaylists.find(p => String(p.id) === browseSelection);
+}
 
 interface BrowseEntry {
   id: string;
@@ -597,6 +609,11 @@ function setupLibraryBrowser() {
 }
 
 function renderTracksTable() {
+  renderTracksRows();
+  updateSelectionUi();
+}
+
+function renderTracksRows() {
   const tbody = document.getElementById('tracks-table-body');
   if (!tbody) return;
 
@@ -604,12 +621,13 @@ function renderTracksTable() {
     const widths = [['70%', '55%', '60%'], ['50%', '40%', '45%'], ['80%', '60%', '50%'], ['60%', '45%', '70%']];
     const message = `
       <tr class="loading-message-row">
-        <td colspan="8"><span class="activity-spinner small" aria-hidden="true"></span>Reading tracks from your Dell DJ…</td>
+        <td colspan="9"><span class="activity-spinner small" aria-hidden="true"></span>Reading tracks from your Dell DJ…</td>
       </tr>`;
     tbody.innerHTML = message + Array.from({ length: 8 }, (_, i) => {
       const [title, artist, album] = widths[i % widths.length];
       return `
       <tr class="skeleton-row" aria-hidden="true">
+        <td class="col-select"></td>
         <td class="col-num"><span class="skeleton" style="width: 1.5em"></span></td>
         <td class="col-title"><span class="skeleton" style="width: ${title}"></span></td>
         <td class="col-artist"><span class="skeleton" style="width: ${artist}"></span></td>
@@ -631,12 +649,21 @@ function renderTracksTable() {
     const message = currentTracks.length === 0
       ? (currentStatus?.tools_missing ? "Can't read the player: see the USB Setup Guide." : 'No tracks on the player.')
       : 'No tracks match.';
-    tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 24px;">${message}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; color: var(--text-muted); padding: 24px;">${message}</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = filtered.map((t, idx) => `
-    <tr data-track-id="${t.id}">
+  // In a playlist the row button takes the song out of the playlist instead of off the player
+  const playlist = viewedPlaylist();
+  const rowButton = (t: Track) => playlist
+    ? `<button type="button" class="btn-table-action delete" title="Remove from this playlist (the song stays on the player)" aria-label="Remove ${escapeHtml(t.title)} from the playlist" data-action="remove" data-id="${t.id}">✕</button>`
+    : `<button type="button" class="btn-table-action delete" title="Delete from the player" aria-label="Delete ${escapeHtml(t.title)}" data-action="delete" data-id="${t.id}">🗑</button>`;
+
+  tbody.innerHTML = filtered.map((t, idx) => {
+    const selected = selectedTrackIds.has(t.id);
+    return `
+    <tr data-track-id="${t.id}" class="${selected ? 'selected' : ''}">
+      <td class="col-select"><input type="checkbox" data-id="${t.id}" aria-label="Select ${escapeHtml(t.title)}" ${selected ? 'checked' : ''} /></td>
       <td class="col-num">${t.track_nr || idx + 1}</td>
       <td class="col-title" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</td>
       <td class="col-artist" title="${escapeHtml(t.artist)}">${escapeHtml(t.artist)}</td>
@@ -646,10 +673,79 @@ function renderTracksTable() {
       <td class="col-bitrate">${formatBitrate(t.bitrate_kbps)}</td>
       <td class="col-actions">
         <button type="button" class="btn-table-action" title="Play" aria-label="Play ${escapeHtml(t.title)}" data-action="play" data-id="${t.id}">▶</button>
-        <button type="button" class="btn-table-action delete" title="Delete from the player" aria-label="Delete ${escapeHtml(t.title)}" data-action="delete" data-id="${t.id}">🗑</button>
+        ${rowButton(t)}
       </td>
-    </tr>
-  `).join('');
+    </tr>`;
+  }).join('');
+}
+
+/** Ticked songs that are still on the player, in the order they were ticked */
+function selectedTracks(): Track[] {
+  const byId = new Map(currentTracks.map(t => [t.id, t]));
+  return [...selectedTrackIds].map(id => byId.get(id)).filter((t): t is Track => !!t);
+}
+
+function clearSelection() {
+  selectedTrackIds.clear();
+  selectionAnchorId = null;
+  renderTracksTable();
+}
+
+/** The header checkbox and the actions for the ticked songs */
+function updateSelectionUi() {
+  if (!tracksLoading) {
+    // Forget songs that have left the player
+    const onPlayer = new Set(currentTracks.map(t => t.id));
+    for (const id of selectedTrackIds) if (!onPlayer.has(id)) selectedTrackIds.delete(id);
+  }
+
+  const all = document.getElementById('select-all-tracks') as HTMLInputElement | null;
+  if (all) {
+    const shown = tracksLoading ? 0 : lastRenderedTracks.filter(t => selectedTrackIds.has(t.id)).length;
+    all.disabled = tracksLoading || lastRenderedTracks.length === 0;
+    all.checked = shown > 0 && shown === lastRenderedTracks.length;
+    all.indeterminate = shown > 0 && shown < lastRenderedTracks.length;
+  }
+
+  const count = tracksLoading ? 0 : selectedTrackIds.size;
+  const bar = document.getElementById('selection-actions');
+  if (bar) bar.hidden = count === 0;
+  const label = document.getElementById('selection-count');
+  if (label) {
+    const hidden = count - lastRenderedTracks.filter(t => selectedTrackIds.has(t.id)).length;
+    label.textContent = `${plural(count, 'song')} selected` + (hidden > 0 ? ` (${hidden.toLocaleString()} not shown)` : '');
+  }
+  const playlist = viewedPlaylist();
+  const remove = document.getElementById('btn-remove-from-playlist') as HTMLButtonElement | null;
+  if (remove) {
+    const inPlaylist = playlist ? playlist.track_ids.filter(id => selectedTrackIds.has(id)).length : 0;
+    remove.hidden = inPlaylist === 0;
+    remove.textContent = inPlaylist === count ? 'Remove from Playlist' : `Remove ${inPlaylist.toLocaleString()} from Playlist`;
+  }
+}
+
+/** A click on a row's checkbox (already toggled); with Shift, the rows since the last click follow it */
+function toggleTrackSelection(trackId: number, checked: boolean, range: boolean) {
+  const ids = lastRenderedTracks.map(t => t.id);
+  const from = range && selectionAnchorId !== null ? ids.indexOf(selectionAnchorId) : -1;
+  const to = ids.indexOf(trackId);
+  const span = from !== -1 && to !== -1 ? ids.slice(Math.min(from, to), Math.max(from, to) + 1) : [trackId];
+  setRowsSelected(span, checked);
+  selectionAnchorId = trackId;
+}
+
+/** Tick or untick rows without redrawing the table (which would lose keyboard focus) */
+function setRowsSelected(ids: number[], selected: boolean) {
+  const tbody = document.getElementById('tracks-table-body');
+  for (const id of ids) {
+    if (selected) selectedTrackIds.add(id);
+    else selectedTrackIds.delete(id);
+    const row = tbody?.querySelector<HTMLTableRowElement>(`tr[data-track-id="${id}"]`);
+    row?.classList.toggle('selected', selected);
+    const box = row?.querySelector<HTMLInputElement>('.col-select input');
+    if (box) box.checked = selected;
+  }
+  updateSelectionUi();
 }
 
 function renderPlaylistsGrid(playlists: Playlist[]) {
@@ -1506,11 +1602,17 @@ function setupEventListeners() {
 
   // Row buttons (one listener each instead of inline handlers, which the page's security policy blocks)
   document.getElementById('tracks-table-body')?.addEventListener('click', e => {
+    const box = (e.target as HTMLElement).closest<HTMLInputElement>('.col-select input');
+    if (box) {
+      toggleTrackSelection(Number(box.dataset.id), box.checked, e.shiftKey);
+      return;
+    }
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
     const id = Number(btn?.dataset.id);
     if (!btn || !Number.isFinite(id)) return;
     if (btn.dataset.action === 'play') playTrackOnDj(id);
     else if (btn.dataset.action === 'delete') deleteTrackPrompt(id);
+    else if (btn.dataset.action === 'remove') removeFromViewedPlaylist([id]);
   });
   document.getElementById('playlists-grid')?.addEventListener('click', e => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
@@ -1699,6 +1801,7 @@ function setupEventListeners() {
   });
 
   setupPlaylistDialog();
+  setupAddToPlaylistDialog();
 
   // Nothing here takes dropped files: stop a drop from opening the file in place of the app
   ['dragover', 'drop'].forEach(type => document.addEventListener(type, e => e.preventDefault()));
@@ -1744,9 +1847,135 @@ async function openSetupGuide() {
   }
 }
 
+// ---------- Changing playlists ----------
+let playlistWriteBusy = false;
+
+/** Give a playlist a new song list. On the player the playlist gets a new ID, which the
+ * library browser follows if it's showing that playlist. */
+async function savePlaylistTracks(playlist: Playlist, trackIds: number[]): Promise<boolean> {
+  if (playlistWriteBusy) {
+    showToast('Wait for the last playlist change to finish.', 'info');
+    return false;
+  }
+  playlistWriteBusy = true;
+  try {
+    const updated = await bridge.setPlaylistTracks(playlist.id, trackIds);
+    currentPlaylists = currentPlaylists.map(p => (p.id === playlist.id ? updated : p));
+    if (browseKey === 'playlist' && browseSelection === String(playlist.id)) browseSelection = String(updated.id);
+    renderPlaylistsGrid(currentPlaylists);
+    renderLibraryBrowser();
+    renderTracksTable();
+    return true;
+  } catch (err) {
+    showToast(`${err}`, 'error', 8000);
+    // A change that failed partway can leave the player's playlist different: read them again
+    if (isHardwareActive()) await refreshPlaylists();
+    return false;
+  } finally {
+    playlistWriteBusy = false;
+  }
+}
+
+/** Take songs out of the playlist the table shows; they stay on the player */
+async function removeFromViewedPlaylist(trackIds: number[]) {
+  const playlist = viewedPlaylist();
+  if (!playlist) return;
+  const remove = trackIds.filter(id => playlist.track_ids.includes(id));
+  if (remove.length === 0) return;
+  if (!(await savePlaylistTracks(playlist, removeFromPlaylistIds(playlist.track_ids, remove)))) return;
+  remove.forEach(id => selectedTrackIds.delete(id));
+  renderTracksTable();
+  const title = currentTracks.find(t => t.id === remove[0])?.title;
+  const what = remove.length === 1 && title ? `"${title}"` : plural(remove.length, 'song');
+  showToast(`Removed ${what} from "${playlist.name}". ${remove.length === 1 ? 'It stays' : 'They stay'} on the player.`, 'success', 4000);
+}
+
+// ---------- Add the ticked songs to a playlist ----------
+function openAddToPlaylistDialog() {
+  const modal = document.getElementById('add-to-playlist-modal');
+  const songs = document.getElementById('add-to-playlist-songs');
+  const list = document.getElementById('add-to-playlist-list');
+  if (!modal || !songs || !list) return;
+  const tracks = selectedTracks();
+  if (tracksLoading || tracks.length === 0) return;
+
+  songs.textContent = `Add the ${plural(tracks.length, 'selected song')} to which playlist? Songs already in it are skipped.`;
+  if (playlistsLoading) {
+    list.innerHTML = '<li class="playlist-pick-empty">Reading playlists…</li>';
+  } else if (currentPlaylists.length === 0) {
+    list.innerHTML = '<li class="playlist-pick-empty">No playlists on the player yet. Make one with "New playlist…".</li>';
+  } else {
+    list.innerHTML = [...currentPlaylists]
+      .sort((a, b) => compareText(a.name, b.name))
+      .map(pl => `
+        <li>
+          <button type="button" class="playlist-pick" data-id="${pl.id}">
+            <span class="playlist-pick-name">${escapeHtml(pl.name)}</span>
+            <span class="playlist-pick-count">${plural(pl.track_ids.length, 'song')}</span>
+          </button>
+        </li>`).join('');
+  }
+  modal.style.display = 'flex';
+  (list.querySelector<HTMLButtonElement>('.playlist-pick') ?? document.getElementById('add-to-playlist-new'))?.focus();
+}
+
+function closeAddToPlaylistDialog() {
+  const modal = document.getElementById('add-to-playlist-modal');
+  if (modal) modal.style.display = 'none';
+}
+
+async function addSelectionToPlaylist(playlistId: number) {
+  const playlist = currentPlaylists.find(p => p.id === playlistId);
+  const tracks = selectedTracks();
+  if (!playlist || tracks.length === 0) return;
+  const { ids, added } = addToPlaylistIds(playlist.track_ids, tracks.map(t => t.id));
+  const skipped = tracks.length - added;
+  if (added === 0) {
+    showToast(`${tracks.length === 1 ? "It's" : "They're all"} already in "${playlist.name}".`, 'info');
+    return;
+  }
+  const buttons = document.querySelectorAll<HTMLButtonElement>('#add-to-playlist-list .playlist-pick');
+  buttons.forEach(b => (b.disabled = true));
+  const saved = await savePlaylistTracks(playlist, ids);
+  buttons.forEach(b => (b.disabled = false));
+  if (!saved) return;
+  closeAddToPlaylistDialog();
+  clearSelection();
+  showToast(
+    `Added ${plural(added, 'song')} to "${playlist.name}".` + (skipped > 0 ? ` ${plural(skipped, 'song')} ${skipped === 1 ? 'was' : 'were'} already in it.` : ''),
+    'success',
+    4000,
+  );
+}
+
+function setupAddToPlaylistDialog() {
+  document.getElementById('btn-add-to-playlist')?.addEventListener('click', openAddToPlaylistDialog);
+  document.getElementById('btn-remove-from-playlist')?.addEventListener('click', () => removeFromViewedPlaylist([...selectedTrackIds]));
+  document.getElementById('btn-clear-selection')?.addEventListener('click', clearSelection);
+  document.getElementById('select-all-tracks')?.addEventListener('change', e => {
+    setRowsSelected(lastRenderedTracks.map(t => t.id), (e.target as HTMLInputElement).checked);
+    selectionAnchorId = null;
+  });
+
+  document.getElementById('add-to-playlist-close')?.addEventListener('click', closeAddToPlaylistDialog);
+  document.getElementById('add-to-playlist-cancel')?.addEventListener('click', closeAddToPlaylistDialog);
+  document.getElementById('add-to-playlist-new')?.addEventListener('click', () => {
+    closeAddToPlaylistDialog();
+    openPlaylistDialog();
+  });
+  document.getElementById('add-to-playlist-modal')?.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeAddToPlaylistDialog();
+  });
+  document.getElementById('add-to-playlist-list')?.addEventListener('click', e => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.playlist-pick');
+    if (btn && !btn.disabled) addSelectionToPlaylist(Number(btn.dataset.id));
+  });
+}
+
 // ---------- New playlist ----------
+/** The ticked songs if there are any, otherwise what the Tracks tab shows */
 function playlistDialogTracks(): Track[] {
-  return lastRenderedTracks;
+  return selectedTrackIds.size > 0 ? selectedTracks() : lastRenderedTracks;
 }
 
 function openPlaylistDialog() {
@@ -1760,11 +1989,13 @@ function openPlaylistDialog() {
     return;
   }
   const tracks = playlistDialogTracks();
-  songs.textContent = tracks.length > 0
-    ? `It will hold the ${plural(tracks.length, 'song')} shown in the Tracks tab: ${describeCurrentView()}. ` +
-      'To use other songs, pick an artist, album or genre there (or search) first.'
-    : 'The Tracks tab shows no songs right now, so the playlist will be empty. ' +
-      'To fill it, pick an artist, album or genre there (or search) first.';
+  songs.textContent = selectedTrackIds.size > 0
+    ? `It will hold the ${plural(tracks.length, 'song')} selected in the Tracks tab.`
+    : tracks.length > 0
+      ? `It will hold the ${plural(tracks.length, 'song')} shown in the Tracks tab: ${describeCurrentView()}. ` +
+        'To use other songs, tick them there, or pick an artist, album or genre (or search) first.'
+      : 'The Tracks tab shows no songs right now, so the playlist will be empty. ' +
+        'To fill it, tick songs there, or pick an artist, album or genre (or search) first.';
   input.value = '';
   create.disabled = false;
   modal.style.display = 'flex';
@@ -1796,9 +2027,11 @@ function setupPlaylistDialog() {
     }
     if (btn) btn.disabled = true;
     try {
+      const fromSelection = selectedTrackIds.size > 0;
       const ids = playlistDialogTracks().map(t => t.id);
       await bridge.createPlaylist(name, ids);
       closePlaylistDialog();
+      if (fromSelection) clearSelection();
       showToast(`Created the playlist "${name}" with ${plural(ids.length, 'song')}.`, 'success', 4000);
       await refreshPlaylists();
     } catch (err) {

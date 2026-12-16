@@ -851,6 +851,46 @@ impl DjManager {
         Ok(playlist)
     }
 
+    /// Replace a playlist's songs (to add or remove some), keeping its name. On the player the
+    /// playlist gets a new ID, so the updated playlist is returned.
+    pub fn set_playlist_tracks(id: u32, track_ids: &[u32], force_simulation: bool) -> Result<Playlist, String> {
+        if Self::use_hardware(force_simulation)? {
+            let name = HARDWARE_CACHE
+                .lock()
+                .unwrap()
+                .playlists
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.name.clone())
+                .ok_or("That playlist isn't on the player any more. Refresh and try again.")?;
+            let (name_s, ids) = (name.clone(), track_ids.to_vec());
+            let result = njb::run("update playlist", COMMAND_TIMEOUT, move |device| {
+                device.replace_playlist_tracks(id, &name_s, &ids)
+            });
+            let mut cache = HARDWARE_CACHE.lock().unwrap();
+            return match result {
+                Ok(new_id) => {
+                    let playlist = Playlist { id: new_id, name, track_ids: track_ids.to_vec() };
+                    match cache.playlists.iter_mut().find(|p| p.id == id) {
+                        Some(cached) => *cached = playlist.clone(),
+                        None => cache.playlists.push(playlist.clone()),
+                    }
+                    Ok(playlist)
+                }
+                Err(e) => Err(format!("Couldn't change the playlist: {}", e)),
+            };
+        }
+
+        let mut sim = SIMULATOR.lock().unwrap();
+        let playlist = sim
+            .playlists
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or("That playlist doesn't exist any more.")?;
+        playlist.track_ids = track_ids.to_vec();
+        Ok(playlist.clone())
+    }
+
     /// Delete playlist
     pub fn delete_playlist(id: u32, force_simulation: bool) -> Result<(), String> {
         if Self::use_hardware(force_simulation)? {
@@ -1056,6 +1096,25 @@ mod tests {
 
         let after_delete = DjManager::list_playlists(true);
         assert_eq!(after_delete.len(), initial_count);
+    }
+
+    #[test]
+    fn test_set_playlist_tracks_simulation() {
+        let _sim = sim_lock();
+        let created = DjManager::create_playlist("Edit Me", &[1, 2, 3], true).unwrap();
+
+        let updated = DjManager::set_playlist_tracks(created.id, &[1, 3, 5], true).unwrap();
+        assert_eq!(updated.id, created.id);
+        assert_eq!(updated.name, "Edit Me");
+        assert_eq!(updated.track_ids, vec![1, 3, 5]);
+        let listed = DjManager::list_playlists(true);
+        assert_eq!(listed.iter().find(|p| p.id == created.id).unwrap().track_ids, vec![1, 3, 5]);
+
+        let emptied = DjManager::set_playlist_tracks(created.id, &[], true).unwrap();
+        assert!(emptied.track_ids.is_empty());
+
+        DjManager::delete_playlist(created.id, true).unwrap();
+        assert!(DjManager::set_playlist_tracks(created.id, &[1], true).is_err());
     }
 
     #[test]

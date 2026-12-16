@@ -60,6 +60,18 @@ pub async fn create_new_playlist(
 }
 
 #[tauri::command]
+pub async fn set_playlist_tracks(
+    id: u32,
+    track_ids: Vec<u32>,
+    force_simulation: Option<bool>,
+) -> Result<Playlist, String> {
+    let sim = force_simulation.unwrap_or(false);
+    tokio::task::spawn_blocking(move || DjManager::set_playlist_tracks(id, &track_ids, sim))
+        .await
+        .map_err(|e| format!("Task join error: {}", e))?
+}
+
+#[tauri::command]
 pub async fn delete_playlist_by_id(id: u32, force_simulation: Option<bool>) -> Result<(), String> {
     let sim = force_simulation.unwrap_or(false);
     tokio::task::spawn_blocking(move || DjManager::delete_playlist(id, sim))

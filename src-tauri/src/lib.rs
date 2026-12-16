@@ -51,6 +51,7 @@ pub fn run() {
             get_playlists,
             create_new_playlist,
             delete_playlist_by_id,
+            set_playlist_tracks,
             get_lcd_display,
             control_lcd,
             generate_udev_rules,

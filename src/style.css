@@ -1225,6 +1225,10 @@ body {
   background-color: var(--bg-card-hover);
 }
 
+.col-select { width: 36px; padding-right: 0 !important; }
+.col-select input { cursor: pointer; vertical-align: middle; accent-color: var(--accent-blue); }
+.tracks-table tbody tr.selected { background-color: rgba(0, 118, 206, 0.12); }
+.tracks-table tbody tr.selected:hover { background-color: rgba(0, 118, 206, 0.2); }
 .col-num { width: 45px; color: var(--text-muted); }
 .col-title { font-weight: 500; color: #fff; }
 .col-artist { color: var(--text-primary); }
@@ -1253,6 +1257,62 @@ body {
 
 .btn-table-action.delete:hover {
   color: var(--accent-danger);
+}
+
+/* Add to playlist: one button per playlist */
+.playlist-pick-list {
+  list-style: none;
+  margin: 10px 0 16px;
+  padding: 4px;
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-app);
+}
+
+.playlist-pick {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.playlist-pick:hover:not(:disabled),
+.playlist-pick:focus-visible {
+  background: var(--bg-card-hover);
+  outline: none;
+}
+
+.playlist-pick:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.playlist-pick-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playlist-pick-count {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.playlist-pick-empty {
+  padding: 10px;
+  color: var(--text-muted);
+  font-size: 13px;
 }
 
 /* PLAYLISTS */
@@ -1745,11 +1805,37 @@ span.is-loading {
 }
 
 /* Library browser: category switch + list of artists/albums/... beside the track table */
+/* Browse bar on the left, actions for the ticked songs on the right */
+.browse-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.selection-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.selection-actions[hidden],
+.selection-actions [hidden] {
+  display: none;
+}
+
+.selection-count {
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .browse-bar {
   display: inline-flex;
   gap: 2px;
   padding: 3px;
-  margin-bottom: 12px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--bg-app);

@@ -316,6 +316,28 @@ export function calculateStorage(tracks: Track[], totalMb: number, freeMb: numbe
 /**
  * Resolve playlist track IDs into Track objects preserving playlist order
  */
+/**
+ * A playlist's track IDs with `add` appended, skipping songs already in it (and repeats in `add`).
+ * `added` is how many were new.
+ */
+export function addToPlaylistIds(trackIds: number[], add: number[]): { ids: number[]; added: number } {
+  const ids = [...trackIds];
+  const present = new Set(trackIds);
+  for (const id of add) {
+    if (!present.has(id)) {
+      present.add(id);
+      ids.push(id);
+    }
+  }
+  return { ids, added: ids.length - trackIds.length };
+}
+
+/** A playlist's track IDs without any in `remove` */
+export function removeFromPlaylistIds(trackIds: number[], remove: Iterable<number>): number[] {
+  const drop = new Set(remove);
+  return trackIds.filter(id => !drop.has(id));
+}
+
 export function getPlaylistTracks(playlist: Playlist, allTracks: Track[]): Track[] {
   const trackMap = new Map<number, Track>(allTracks.map(t => [t.id, t]));
   const result: Track[] = [];

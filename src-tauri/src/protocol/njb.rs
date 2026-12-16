@@ -29,6 +29,8 @@ const TYPE_UINT16: u8 = 0x02;
 const TYPE_UINT32: u8 = 0x03;
 /// `NJB_PL_END`: add a track at the end of a playlist
 const PL_END: c_uint = 0;
+/// `NJB_PL_CHTRACKS`: a playlist whose track list changed
+const PL_CHTRACKS: c_int = 3;
 
 #[repr(C)]
 pub struct NjbT {
@@ -661,6 +663,16 @@ impl Device {
 
     /// Create a playlist, returning the ID the player gave it
     pub fn create_playlist(&mut self, name: &str, track_ids: &[u32]) -> Result<u32, String> {
+        self.write_playlist(name, track_ids, None)
+    }
+
+    /// Give a playlist a new track list, returning its new ID: on the Dell DJ libnjb deletes the
+    /// playlist and creates it again with the same name
+    pub fn replace_playlist_tracks(&mut self, playlist_id: u32, name: &str, track_ids: &[u32]) -> Result<u32, String> {
+        self.write_playlist(name, track_ids, Some(playlist_id))
+    }
+
+    fn write_playlist(&mut self, name: &str, track_ids: &[u32], replace: Option<u32>) -> Result<u32, String> {
         let api = self.api;
         let name = cstring(name)?;
         unsafe {
@@ -682,6 +694,10 @@ impl Device {
                 } else {
                     (api.playlist_addtrack)(pl, track, PL_END);
                 }
+            }
+            if let Some(id) = replace {
+                (*pl).plid = id;
+                (*pl).state = PL_CHTRACKS;
             }
             if result.is_ok() && (api.update_playlist)(self.njb(), pl) == -1 {
                 result = Err(self.errors());

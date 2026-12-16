@@ -53,6 +53,11 @@ export class BackendBridge {
     return this.call('create_new_playlist', { name, trackIds });
   }
 
+  /** Replace a playlist's songs; resolves to the playlist, whose ID changes on the player */
+  setPlaylistTracks(id: number, trackIds: number[]): Promise<Playlist> {
+    return this.call('set_playlist_tracks', { id, trackIds });
+  }
+
   deletePlaylist(id: number): Promise<void> {
     return this.call('delete_playlist_by_id', { id });
   }
