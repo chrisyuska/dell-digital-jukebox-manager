@@ -66,6 +66,13 @@ The interface font, bundled through `@fontsource-variable/inter`.
 - Source: https://github.com/rsms/inter
 - License: SIL Open Font License 1.1. Copyright (c) 2016 The Inter Project Authors.
 
+## Jersey 15 (all platforms)
+
+The pixel font on the player's screen, bundled through `@fontsource/jersey-15`.
+
+- Source: https://github.com/scfried/soft-type-jersey
+- License: SIL Open Font License 1.1. Copyright 2023 The Soft Type Project Authors.
+
 ## Rust and JavaScript libraries
 
 The app is built with Tauri and other Rust crates and npm packages, listed in

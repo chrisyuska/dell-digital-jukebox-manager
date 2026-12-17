@@ -1,6 +1,8 @@
 // Dell Digital Jukebox Manager - Frontend Application
 // Bundled so the app makes no requests to font servers
 import '@fontsource-variable/inter';
+// The player's LCD font, a pixel font
+import '@fontsource/jersey-15';
 import {
   formatDuration,
   formatLcdTime,
@@ -932,7 +934,6 @@ function renderLcd(lcd: LcdDisplayState) {
       playIcon.style.opacity = '1';
     }
   } else if (lcd.screen_mode === 'menu') {
-    if (modeLabel) modeLabel.textContent = 'Menu';
     viewPlaying?.classList.add('lcd-view-hidden');
     viewMenu?.classList.remove('lcd-view-hidden');
     viewSync?.classList.add('lcd-view-hidden');
@@ -951,6 +952,7 @@ interface MenuItem {
   label: string;
   open?: () => MenuLevel; // a sub-list
   play?: { queue: Track[]; index: number }; // a song
+  run?: () => Promise<void>; // anything else, e.g. going to Now Playing
 }
 interface MenuLevel {
   title: string;
@@ -958,7 +960,7 @@ interface MenuLevel {
   index: number;
 }
 
-const LCD_MENU_ROWS = 5; // rows that fit on the 180px screen under the header
+const LCD_MENU_ROWS = 6; // rows that fit on the 180px screen under the header
 let menuStack: MenuLevel[] = [];
 
 function level(title: string, items: MenuItem[]): MenuLevel {
@@ -986,7 +988,7 @@ function artistsLevel(title: string, tracks: Track[]): MenuLevel {
 }
 
 // Device order: Playlists first (the manager's browser leads with Artists instead)
-function rootMenu(): MenuLevel {
+function musicLibraryLevel(): MenuLevel {
   return level('Music Library', [
     {
       label: 'Playlists',
@@ -1009,15 +1011,31 @@ function rootMenu(): MenuLevel {
       label: 'All Tracks',
       open: () => tracksLevel('All Tracks', [...currentTracks].sort((a, b) => compareText(a.title, b.title))),
     },
+  ]);
+}
+
+/** The player's top-level menu. Play Mode, Voice Recordings and Settings aren't emulated yet. */
+function rootMenu(): MenuLevel {
+  return level('Menu', [
+    { label: 'Music Library', open: musicLibraryLevel },
+    { label: 'Now Playing', run: showNowPlaying },
+    { label: 'Play Mode', open: () => level('Play Mode', []) },
+    { label: 'Voice Recordings', open: () => level('Voice Recordings', []) },
+    { label: 'Settings', open: () => level('Settings', []) },
     {
-      label: 'Settings',
-      open: () => level('Settings', [
+      label: 'Information',
+      open: () => level('Information', [
         { label: `Owner: ${currentStatus?.owner_name ?? '–'}` },
         { label: `Firmware: ${currentStatus?.firmware_version ?? '–'}` },
         { label: `Tracks: ${currentTracks.length}` },
       ]),
     },
   ]);
+}
+
+async function showNowPlaying() {
+  currentLcdState = await bridge.controlLcd('now_playing_mode');
+  renderLcd(currentLcdState);
 }
 
 function currentMenu(): MenuLevel {
@@ -1027,22 +1045,17 @@ function currentMenu(): MenuLevel {
 
 function renderLcdMenu() {
   const menu = currentMenu();
-  const header = document.getElementById('lcd-menu-header');
-  if (header) {
-    const pos = menu.items.length > LCD_MENU_ROWS ? `${menu.index + 1}/${menu.items.length}` : '';
-    header.innerHTML = `<span class="lcd-menu-title">${escapeHtml(menu.title)}</span><span class="lcd-menu-pos">${pos}</span>`;
-  }
+  // Each list is titled in the screen's header: "Menu" at the top, then the item opened
+  const modeLabel = document.getElementById('lcd-mode-label');
+  if (modeLabel) modeLabel.textContent = menu.title;
   const list = document.getElementById('lcd-menu-list');
   if (!list) return;
   const { start, end } = visibleWindow(menu.items.length, menu.index, LCD_MENU_ROWS);
-  list.innerHTML = menu.items.slice(start, end).map((item, i) => {
-    const selected = start + i === menu.index;
-    return `
-      <li class="${selected ? 'selected' : ''}">
-        <span class="lcd-menu-label">${selected ? '&gt; ' : '&nbsp;&nbsp;'}${escapeHtml(item.label)}</span>
-        ${item.open ? `<span class="lcd-menu-arrow">${ICONS.chevronRight}</span>` : ''}
-      </li>`;
-  }).join('');
+  // The selected row is shown inverted, like the player: no carets
+  list.innerHTML = menu.items.slice(start, end).map((item, i) => `
+      <li class="${start + i === menu.index ? 'selected' : ''}">
+        <span class="lcd-menu-label">${escapeHtml(item.label)}</span>
+      </li>`).join('');
 }
 
 /** Show the menu: at the top level, or (from Now Playing) the list you were last browsing */
@@ -1083,6 +1096,8 @@ async function menuSelect() {
     renderLcdMenu();
   } else if (item.play) {
     await playFromQueue(item.play.queue, item.play.index);
+  } else if (item.run) {
+    await item.run();
   }
 }
 
@@ -1091,8 +1106,7 @@ async function menuBack() {
     menuStack.pop();
     renderLcdMenu();
   } else {
-    currentLcdState = await bridge.controlLcd('now_playing_mode');
-    renderLcd(currentLcdState);
+    await showNowPlaying();
   }
 }
 

@@ -14,7 +14,7 @@
   /* Retro Dell DJ LCD Colors (Electric Cerulean Blue EL Backlight from reference photo) */
   --lcd-bg: #149bf9;
   --lcd-bg-dark: #0a81d8;
-  --lcd-pixel: #041a2f;
+  --lcd-pixel: #0d3564; /* lit-LCD pixels: dark navy, not black; the real screen has modest contrast */
   --lcd-pixel-dim: #093457;
   --lcd-glow: rgba(18, 154, 247, 0.5);
 
@@ -23,6 +23,16 @@
   --chassis-silver-mid: #bec6ce;
   --chassis-silver-bottom: #9aa2aa;
   --chassis-border: #717b85;
+
+  /* Blue LEDs around the buttons (and lighting the Back/Home icons): the ring, the deeper blue
+     band around it and the halo, as box-shadow layers for each button state */
+  --led-ring: #3fc4ff;
+  --led-ring-hover: #6ad4ff;
+  --led-band: #1747e6;
+  --led-halo: rgba(30, 90, 255, 0.75);
+  --led-glow: 0 0 0 2px var(--led-band), 0 0 10px 2px var(--led-halo);
+  --led-glow-hover: 0 0 0 2px #2257ff, 0 0 14px 3px rgba(40, 110, 255, 0.85);
+  --led-glow-pressed: 0 0 0 2px #1440cc, 0 0 7px 1px rgba(30, 90, 255, 0.6);
 }
 
 * {
@@ -190,47 +200,25 @@ body {
 .dj-hardware-chassis {
   width: 100%;
   max-width: 376px;
-  /* Authentic smooth brushed aluminum chassis with 3D cylindrical roll-off on all 4 sides */
-  background: 
-    /* Horizontal Cylindrical roll-off: Left and Right curved borders */
-    linear-gradient(90deg, 
-      #8c95a1 0%, 
-      #b8c0cb 3%, 
-      #e2e7ee 8%, 
-      #c4ccd6 14%, 
-      transparent 18%, 
-      transparent 82%, 
-      #c4ccd6 86%, 
-      #e2e7ee 92%, 
-      #b8c0cb 97%, 
-      #8c95a1 100%
-    ),
-    /* Vertical Cylindrical roll-off: Top and Bottom curved borders with soft specular crest */
-    linear-gradient(180deg, 
-      #8c95a1 0%, 
-      #b8c0cb 2%, 
-      #edf2f8 5%, 
-      #cad2dd 8%, 
-      transparent 12%, 
-      transparent 86%, 
-      #b8c1cc 90%, 
-      #d0d8e2 95%, 
-      #9da7b4 98.5%, 
-      #88929e 100%
-    ),
-    /* Base satin aluminum plate */
-    radial-gradient(ellipse at 50% 15%, #edf2f7 0%, #d8dfe7 42%, #bcc5d0 82%, #abb5c2 100%);
+  /* Satin silver shell. The whole band around the faceplate curves down toward the outer edge
+     (to about half the casing's height), so it darkens gradually across its width, lit a little
+     more from above. Drawn with inset shadows (below), which follow the rounded outline. */
+  background: radial-gradient(ellipse at 50% 30%, #e2e7ec 0%, #d8dee5 60%, #ced5dc 100%);
   border: 1.5px solid #8c95a0;
   /* Top and bottom slightly rounded (convex bowed arcs) */
   border-radius: 50% 50% 46% 46% / 24px 24px 30px 30px;
   /* Top: 48px, Left/Right: 44px, Bottom: 54px */
   padding: 48px 44px 54px;
-  box-shadow: 
+  box-shadow:
     0 24px 48px rgba(0, 0, 0, 0.75),
-    inset 0 3px 5px rgba(255, 255, 255, 0.9),
-    inset 6px 0 10px rgba(0, 0, 0, 0.15),
-    inset -6px 0 10px rgba(0, 0, 0, 0.15),
-    inset 0 -3px 5px rgba(0, 0, 0, 0.15);
+    /* the curve down to the outer edge, all the way around */
+    inset 0 0 62px 10px rgba(40, 50, 62, 0.41),
+    inset 0 0 26px 3px rgba(40, 50, 62, 0.34),
+    inset 0 0 8px rgba(40, 50, 62, 0.25),
+    /* light from above on the top band, shade on the bottom band */
+    inset 0 22px 26px -14px rgba(255, 255, 255, 0.75),
+    inset 0 -24px 28px -14px rgba(40, 50, 62, 0.22),
+    inset 0 2px 3px rgba(255, 255, 255, 0.6);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -240,7 +228,16 @@ body {
 /* Brushed Metallic Inner Faceplate - Slightly glossy/reflective, flush with aluminum chassis */
 .dj-inner-faceplate {
   width: 100%;
-  background: 
+  /* Satin metal brushed in circles around the screen's center, like the real faceplate: fine
+     concentric brush lines, and the light catching them in broad wedges radiating outward */
+  --brush-center: 50% 112px;
+  background:
+    repeating-radial-gradient(circle at var(--brush-center),
+      rgba(255, 255, 255, 0.02) 0 0.5px, transparent 0.5px 1px, rgba(0, 0, 0, 0.02) 1px 1.5px, transparent 1.5px 2px),
+    conic-gradient(from 20deg at var(--brush-center),
+      rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.025) 45deg, rgba(255, 255, 255, 0.035) 90deg, rgba(0, 0, 0, 0.03) 135deg,
+      rgba(255, 255, 255, 0.04) 180deg, rgba(0, 0, 0, 0.025) 225deg, rgba(255, 255, 255, 0.035) 270deg, rgba(0, 0, 0, 0.03) 315deg,
+      rgba(255, 255, 255, 0.04)),
     linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.04) 35%, rgba(0, 0, 0, 0) 55%),
     linear-gradient(180deg, #7c8592 0%, #6d7683 35%, #5e6673 75%, #525a66 100%);
   border: 1px solid rgba(0, 0, 0, 0.45);
@@ -275,7 +272,10 @@ body {
   border-radius: 3px;
   padding: 7px 10px 4px;
   color: var(--lcd-pixel);
-  font-family: 'Inter Variable', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* Pixel font like the real LCD's, a little wider spaced. It has one weight: no synthesized bold. */
+  font-family: 'Jersey 15', monospace;
+  font-synthesis: none;
+  letter-spacing: 0.5px;
   position: relative;
   overflow: hidden;
   box-shadow: 0 0 18px var(--lcd-glow), inset 0 0 10px rgba(0, 0, 0, 0.25);
@@ -305,7 +305,7 @@ body {
   align-items: center;
   justify-content: space-between;
   height: 20px;
-  font-size: 16px;
+  font-size: 18px;
   line-height: 1;
 }
 
@@ -345,10 +345,15 @@ body {
 }
 
 .lcd-header-title {
-  font-size: 15px;
+  font-size: 20px;
   font-weight: 500;
-  letter-spacing: -0.2px;
   text-align: center;
+  /* Menu titles can be long (an artist or album): keep them to one line */
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .lcd-header-spacer {
@@ -380,11 +385,15 @@ body {
 .lcd-eq-badge {
   background-color: var(--lcd-pixel);
   color: var(--lcd-bg);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: bold;
-  padding: 1px;
+  padding: 0px 0.5px;
   line-height: 1;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.3px;
+  /* The pixel font is narrow at this size: widen it to the real badge's proportions */
+  display: inline-block;
+  transform: scaleX(1.45);
+  transform-origin: right center;
   transition: background-color 0.4s ease, color 0.4s ease;
 }
 
@@ -415,14 +424,13 @@ body {
   justify-content: center;
   text-align: center;
   margin: auto 0;
-  gap: 2px;
+  gap: 0;
 }
 
 .lcd-song-title {
-  font-size: 15px;
+  font-size: 20px;
   font-weight: 500;
-  letter-spacing: -0.2px;
-  line-height: 20px;
+  line-height: 21px;
   white-space: nowrap;
   text-align: center;
   width: 100%;
@@ -457,10 +465,9 @@ body {
 }
 
 .lcd-album-info {
-  font-size: 15px;
+  font-size: 20px;
   font-weight: 500;
-  letter-spacing: -0.2px;
-  line-height: 20px;
+  line-height: 21px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -468,10 +475,9 @@ body {
 }
 
 .lcd-artist-name {
-  font-size: 15px;
+  font-size: 20px;
   font-weight: 500;
-  letter-spacing: -0.2px;
-  line-height: 20px;
+  line-height: 21px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -487,10 +493,9 @@ body {
 }
 
 .lcd-track-counter {
-  font-size: 11px;
+  font-size: 15px;
   font-weight: 400;
-  line-height: 14px;
-  letter-spacing: -0.2px;
+  line-height: 15px;
   text-align: left;
   margin-bottom: 2px;
 }
@@ -535,39 +540,26 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 400;
-  line-height: 13px;
+  line-height: 14px;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.1px;
   margin: 0;
   padding: 0;
 }
 
 /* LCD Menu View */
-.lcd-menu-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 6px;
-  white-space: nowrap;
-  font-size: 15px;
-  font-weight: bold;
-  border-bottom: 1px dashed var(--lcd-pixel);
-  margin-bottom: 4px;
-  padding-bottom: 2px;
-}
-
 .lcd-menu-list {
   list-style: none;
-  font-size: 15px;
+  font-size: 18px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .lcd-menu-list li {
   padding: 1px 4px;
+  line-height: 20px; /* six rows fit under the screen header */
   display: flex;
   justify-content: space-between;
   gap: 4px;
@@ -592,20 +584,20 @@ body {
 
 /* LCD Syncing / USB View */
 .lcd-usb-icon {
-  font-size: 16px;
+  font-size: 18px;
   font-weight: bold;
   text-align: center;
 }
 
 .lcd-sync-title {
-  font-size: 19px;
+  font-size: 21px;
   font-weight: bold;
   text-align: center;
   margin: 8px 0;
 }
 
 .lcd-sync-spinner {
-  font-size: 14px;
+  font-size: 16px;
   text-align: center;
   letter-spacing: 2px;
   animation: blink 0.6s infinite alternate;
@@ -617,7 +609,7 @@ body {
 }
 
 .lcd-sync-sub {
-  font-size: 13px;
+  font-size: 15px;
   text-align: center;
   margin-top: 8px;
 }
@@ -647,7 +639,7 @@ body {
 }
 
 .dell-slanted-e {
-  transform: rotate(-18deg) scale(1.05);
+  transform: rotate(-28deg) scale(1.05);
   transform-origin: center;
   margin: 0 -0.5px;
 }
@@ -689,63 +681,76 @@ body {
   border-radius: 50%;
   /* Flat turned silver metallic disc matching pill buttons, set flush with faceplate */
   background: linear-gradient(135deg, #dce2e9 0%, #b8c0cb 25%, #8892a0 50%, #a4adb9 75%, #bcc4cf 100%);
-  border: 2px solid #38bdf8; /* Prominent Blue-LED border */
+  border: 2px solid var(--led-ring);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 
-    0 0 9px rgba(0, 180, 255, 0.8),
-    0 0 3px rgba(0, 180, 255, 0.95),
+  box-shadow:
+    var(--led-glow),
     inset 0 1px 2px rgba(255, 255, 255, 0.6),
     inset 0 -1px 2px rgba(0, 0, 0, 0.35);
   transition: border-color 0.4s ease, box-shadow 0.4s ease, transform 0.1s;
 }
 
 .dj-round-btn:hover {
-  box-shadow: 
-    0 0 14px rgba(0, 195, 255, 0.95),
-    0 0 4px rgba(0, 195, 255, 1),
-    inset 0 1.5px 2px rgba(255, 255, 255, 1);
+  border-color: var(--led-ring-hover);
+  box-shadow:
+    var(--led-glow-hover),
+    inset 0 1px 2px rgba(255, 255, 255, 1);
 }
 
 .dj-round-btn:active {
   transform: translateY(1px);
-  box-shadow: 
-    0 0 6px rgba(0, 170, 255, 0.7),
+  box-shadow:
+    var(--led-glow-pressed),
     inset 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
 .hw-icon-back, .hw-icon-home {
-  color: #00d2ff;
+  color: var(--led-ring);
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: color 0.4s ease;
-  /* Well-defined crisp icon with no fuzzy glow */
+  transition: color 0.4s ease, filter 0.4s ease;
+  /* Lit like the LED rings: their color, with the same deep blue glow */
+  filter: drop-shadow(0 0 1.5px var(--led-band)) drop-shadow(0 0 3px var(--led-halo));
 }
 
 .hw-icon-back svg, .hw-icon-home svg {
   display: block;
-  fill: #00d2ff;
+  fill: var(--led-ring);
   transition: fill 0.4s ease;
 }
 
-/* Oval Roller Pod Mound - Gentle-sloping rounded hill with clearly visible specular peak and seamless fade */
 .dj-roller-pod {
   flex: 1;
   max-width: 112px;
   height: 48px;
-  border: none;
-  box-shadow: none; /* No floating drop shadow */
-  border-radius: 40% / 50%;
-  /* Seamless gentle hill: lighter peak brightness fading symmetrically to 0 at edges */
-  background: radial-gradient(ellipse 65% 50% at 50% 50%, rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0.12) 45%, rgba(255, 255, 255, 0) 88%, transparent 100%);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 4px 7px;
   position: relative;
+}
+
+/* The faceplate itself rises in a gentle hill centered on the wheel: no edge of its own, just the
+   metal's shading, lit on the upper slope and in shade on the lower one */
+.dj-roller-pod::before {
+  content: "";
+  position: absolute;
+  inset: -7px -12px; /* the slopes reach past the wheel on every side */
+  background: linear-gradient(180deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(255, 255, 255, 0.10) 35%,
+    rgba(255, 255, 255, 0) 50%,
+    rgba(0, 0, 0, 0.08) 65%,
+    rgba(0, 0, 0, 0.16) 100%);
+  /* Pill-shaped like the real one: gently curved along the top and bottom, rounding off quickly at
+     the ends; blurred so its edges melt into the faceplate */
+  border-radius: 40% / 50%;
+  filter: blur(5px);
+  pointer-events: none;
 }
 
 .roller-barrel-well {
@@ -859,17 +864,16 @@ body {
   letter-spacing: -0.5px;
 }
 
-/* Turned Silver Media Buttons Reflecting Gunmetal Tones with Prominent Blue-LED Border */
+/* Turned silver media buttons ringed by a bright blue LED, with a deeper blue halo around it */
 .dj-pill-btn {
   background: linear-gradient(135deg, #dce2e9 0%, #b8c0cb 25%, #8892a0 50%, #a4adb9 75%, #bcc4cf 100%);
-  border: 2px solid #38bdf8; /* Prominent Blue-LED border */
+  border: 2px solid var(--led-ring);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 
-    0 0 9px rgba(0, 180, 255, 0.8),
-    0 0 3px rgba(0, 180, 255, 0.95),
+  box-shadow:
+    var(--led-glow),
     inset 0 1px 2px rgba(255, 255, 255, 0.6),
     inset 0 -1px 2px rgba(0, 0, 0, 0.35);
   transition: border-color 0.4s ease, box-shadow 0.4s ease, transform 0.1s;
@@ -899,16 +903,16 @@ body {
 }
 
 .dj-pill-btn:hover {
-  box-shadow: 
-    0 0 12px rgba(0, 195, 255, 0.9),
-    0 0 3px rgba(0, 195, 255, 1),
+  border-color: var(--led-ring-hover);
+  box-shadow:
+    var(--led-glow-hover),
     inset 0 1px 2px rgba(255, 255, 255, 1);
 }
 
 .dj-pill-btn:active {
   transform: translateY(1px);
-  box-shadow: 
-    0 0 6px rgba(0, 170, 255, 0.7),
+  box-shadow:
+    var(--led-glow-pressed),
     inset 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
@@ -957,6 +961,7 @@ body {
 .backlight-off .hw-icon-back,
 .backlight-off .hw-icon-home {
   color: #3b4654;
+  filter: none;
 }
 
 .backlight-off .hw-icon-back svg,
@@ -1819,18 +1824,6 @@ span.is-loading {
   }
 }
 
-.lcd-menu-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-
-.lcd-menu-pos {
-  flex-shrink: 0;
-  font-size: 11px;
-  font-weight: normal;
-}
-
 /* Library browser: category switch + list of artists/albums/... beside the track table */
 /* Browse bar on the left, actions for the ticked songs on the right */
 .browse-row {
@@ -2183,8 +2176,6 @@ span.is-loading {
 .alert-icon { display: flex; color: #e3b341; }
 .alert-icon .svg-icon { width: 1em; height: 1em; }
 .lcd-play-indicator .svg-icon { display: block; width: 12px; height: 12px; }
-.lcd-menu-arrow { display: flex; align-items: center; }
-.lcd-menu-arrow .svg-icon { width: 1.2em; height: 1.2em; stroke-width: 3; }
 .lcd-usb-icon { display: flex; align-items: center; justify-content: center; gap: 6px; }
 .lcd-usb-icon .svg-icon { stroke-width: 2.5; }
 
