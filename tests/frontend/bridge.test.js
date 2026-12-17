@@ -35,6 +35,7 @@ test('every bridge method calls its Rust command with the argument names the com
   assert.equal(await bridge.pickFolder(), null);
 
   await bridge.deleteTrack(10);
+  await bridge.updateTrackTags(10, { title: 'Yellow' });
   await bridge.setOwnerName("Pat's DJ");
   await bridge.deletePlaylist(7);
   await bridge.setPlaylistTracks(7, [10, 12]);
@@ -55,6 +56,7 @@ test('every bridge method calls its Rust command with the argument names the com
 
   const sent = name => calls.filter(c => c.cmd === name).map(c => c.args);
   assert.deepEqual(sent('delete_track_file'), [{ trackId: 10 }]);
+  assert.deepEqual(sent('update_track_tags'), [{ trackId: 10, edit: { title: 'Yellow' } }]);
   assert.deepEqual(sent('set_device_owner'), [{ ownerName: "Pat's DJ" }]);
   assert.deepEqual(sent('delete_playlist_by_id'), [{ id: 7 }]);
   assert.deepEqual(sent('set_playlist_tracks'), [{ id: 7, trackIds: [10, 12] }]);

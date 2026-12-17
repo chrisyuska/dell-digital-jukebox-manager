@@ -34,6 +34,8 @@ import {
 } from './utils';
 import { BackendBridge, NOT_IN_APP } from './bridge';
 import { ICONS } from './icons';
+import { DEFAULT_CLEANUP, MAX_TAG_CHARS, TAG_FIELDS, proposeFixes } from './tagCleanup';
+import type { CaseMode, CleanupOptions, TagEdit, TagField, TagFix } from './tagCleanup';
 
 const bridge = new BackendBridge();
 
@@ -1896,6 +1898,295 @@ function showTab(tabId: string) {
 }
 
 // Event Listeners
+// ---------- Fix song info (titles, artists, albums) ----------
+
+let fixScope: Track[] = [];
+let fixList: TagFix[] = [];
+/** Songs the user unticked, and values they typed (keyed "id:field"), kept while options change */
+const fixUnticked = new Set<number>();
+const fixTyped = new Map<string, string>();
+let fixSaving = false;
+let fixStopRequested = false;
+/** What the last save changed, to put back with Undo */
+let fixUndo: { id: number; edit: TagEdit }[] = [];
+
+const FIX_FIELD_LABEL: Record<TagField, string> = { title: 'title', artist: 'artist', album: 'album' };
+
+function readFixOptions(): CleanupOptions {
+  const checked = (id: string) => (document.getElementById(id) as HTMLInputElement | null)?.checked ?? true;
+  const fields = { ...DEFAULT_CLEANUP.fields };
+  document.querySelectorAll<HTMLInputElement>('#fix-tags-options input[data-fix-field]').forEach(box => {
+    fields[box.dataset.fixField as TagField] = box.checked;
+  });
+  const caseMode = ((document.getElementById('fix-tags-case') as HTMLSelectElement | null)?.value ?? 'fix-shouting') as CaseMode;
+  return {
+    fields,
+    caseMode,
+    removeJunk: checked('fix-tags-junk'),
+    removeLabels: checked('fix-tags-labels'),
+    splitArtist: checked('fix-tags-split'),
+  };
+}
+
+/** The value a field will be saved with: what the user typed, else the proposal */
+function fixValue(fix: TagFix, field: TagField): string {
+  return fixTyped.get(`${fix.track.id}:${field}`) ?? fix.after[field];
+}
+
+/** The ticked songs and the fields that really change, plus any value that can't be saved */
+function pendingFixes(): { edits: { track: Track; edit: TagEdit }[]; problem: string | null } {
+  const edits: { track: Track; edit: TagEdit }[] = [];
+  let problem: string | null = null;
+  for (const fix of fixList) {
+    if (fixUnticked.has(fix.track.id)) continue;
+    const edit: TagEdit = {};
+    for (const field of fix.changed) {
+      const value = fixValue(fix, field).trim();
+      if (!value) problem ??= `A ${FIX_FIELD_LABEL[field]} can't be empty.`;
+      else if (value.length > MAX_TAG_CHARS) problem ??= `A ${FIX_FIELD_LABEL[field]} is too long (${MAX_TAG_CHARS} characters at most).`;
+      if (value !== fix.track[field]) edit[field] = value;
+    }
+    if (Object.keys(edit).length > 0) edits.push({ track: fix.track, edit });
+  }
+  return { edits, problem };
+}
+
+function renderFixPreview() {
+  const body = document.getElementById('fix-tags-body');
+  if (!body) return;
+  fixList = proposeFixes(fixScope, readFixOptions());
+  if (fixList.length === 0) {
+    body.innerHTML = `<tr><td colspan="4" class="fix-tags-empty">Nothing to fix with these settings.</td></tr>`;
+  } else {
+    body.innerHTML = fixList.map(fix => {
+      const id = fix.track.id;
+      const cells = TAG_FIELDS.map(field => {
+        if (!fix.changed.includes(field)) return `<td><span class="fix-same">${escapeHtml(fix.track[field])}</span></td>`;
+        return `<td>
+          <div class="fix-old" title="${escapeHtml(fix.track[field])}">${escapeHtml(fix.track[field])}</div>
+          <input type="text" class="fix-new" spellcheck="false" maxlength="${MAX_TAG_CHARS}" data-id="${id}" data-field="${field}"
+                 value="${escapeHtml(fixValue(fix, field))}" aria-label="New ${FIX_FIELD_LABEL[field]} for ${escapeHtml(fix.track.title)}" />
+        </td>`;
+      }).join('');
+      const ticked = !fixUnticked.has(id);
+      return `<tr data-id="${id}" class="${ticked ? '' : 'unticked'}">
+        <td class="fix-col-select"><input type="checkbox" data-id="${id}" ${ticked ? 'checked' : ''} aria-label="Fix ${escapeHtml(fix.track.title)}" /></td>
+        ${cells}
+      </tr>`;
+    }).join('');
+  }
+  updateFixSummary();
+}
+
+/** Counts, the select-all box and the Save button, without redrawing the rows */
+function updateFixSummary() {
+  const ticked = fixList.filter(f => !fixUnticked.has(f.track.id)).length;
+  const count = document.getElementById('fix-tags-count');
+  if (count) {
+    count.textContent = fixList.length === 0
+      ? 'No changes'
+      : ticked === fixList.length
+        ? `${plural(fixList.length, 'song')} to fix`
+        : `${ticked.toLocaleString()} of ${plural(fixList.length, 'song')} to fix`;
+  }
+  const all = document.getElementById('fix-tags-all') as HTMLInputElement | null;
+  if (all) {
+    all.disabled = fixSaving || fixList.length === 0;
+    all.checked = fixList.length > 0 && ticked === fixList.length;
+    all.indeterminate = ticked > 0 && ticked < fixList.length;
+  }
+  const { edits, problem } = pendingFixes();
+  const apply = document.getElementById('fix-tags-apply') as HTMLButtonElement | null;
+  if (apply) {
+    apply.disabled = fixSaving || edits.length === 0 || problem !== null;
+    apply.textContent = edits.length > 0 ? `Save changes to ${plural(edits.length, 'song')}` : 'Save changes';
+    apply.title = problem ?? '';
+  }
+}
+
+function setFixProgress(text: string | null, done = 0, total = 0) {
+  const box = document.getElementById('fix-tags-progress');
+  if (box) box.hidden = text === null;
+  const label = document.getElementById('fix-tags-progress-text');
+  if (label) label.textContent = text ?? '';
+  const fill = document.getElementById('fix-tags-progress-fill');
+  if (fill) fill.style.width = total > 0 ? `${Math.round((done / total) * 100)}%` : '0';
+}
+
+/** Lock the options and rows while saving; the Cancel button stops instead */
+function setFixSaving(saving: boolean) {
+  fixSaving = saving;
+  document.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
+    '#fix-tags-options input, #fix-tags-options select, #fix-tags-body input',
+  ).forEach(el => { el.disabled = saving; });
+  const cancel = document.getElementById('fix-tags-cancel');
+  if (cancel) cancel.textContent = saving ? 'Stop' : 'Cancel';
+  updateFixSummary();
+}
+
+/** Put a song's new tags into the library the page shows */
+function applyTrackUpdate(updated: Track) {
+  for (const list of [currentTracks, fixScope, playQueue ?? []]) {
+    const track = list.find(t => t.id === updated.id);
+    if (track) Object.assign(track, { title: updated.title, artist: updated.artist, album: updated.album });
+  }
+}
+
+/**
+ * Send edits to the player one song at a time, stopping at the first error or when asked.
+ * Returns the edits that undo what was saved.
+ */
+async function saveTagEdits(edits: { track: Track; edit: TagEdit }[], verb: string): Promise<{ undo: { id: number; edit: TagEdit }[]; error: string | null; stopped: boolean }> {
+  const undo: { id: number; edit: TagEdit }[] = [];
+  fixStopRequested = false;
+  setFixSaving(true);
+  let error: string | null = null;
+  try {
+    for (const [i, { track, edit }] of edits.entries()) {
+      if (fixStopRequested) break;
+      setFixProgress(`${verb} ${(i + 1).toLocaleString()} of ${plural(edits.length, 'song')}: ${track.title}`, i, edits.length);
+      const before: TagEdit = {};
+      for (const field of Object.keys(edit) as TagField[]) before[field] = track[field];
+      try {
+        applyTrackUpdate(await afterCurrentSong(bridge.updateTrackTags(track.id, edit)));
+        undo.push({ id: track.id, edit: before });
+      } catch (err) {
+        error = `${err}`;
+        break;
+      }
+    }
+  } finally {
+    setFixSaving(false);
+    setFixProgress(null);
+    renderTracksTable();
+    renderLibraryBrowser();
+  }
+  return { undo, error, stopped: fixStopRequested && error === null && undo.length < edits.length };
+}
+
+function openFixTagsDialog() {
+  if (tracksLoading || currentTracks.length === 0) {
+    showToast("Wait for the player's songs to finish loading first.", 'info');
+    return;
+  }
+  const selected = selectedTracks();
+  fixScope = selected.length > 0 ? selected : lastRenderedTracks.length > 0 ? [...lastRenderedTracks] : [...currentTracks];
+  const scope = document.getElementById('fix-tags-scope');
+  if (scope) {
+    scope.textContent = selected.length > 0
+      ? `Checking the ${plural(selected.length, 'song')} you selected.`
+      : `Checking ${plural(fixScope.length, 'song')}: ${describeCurrentView()}. Select songs in the track list first to check only those.`;
+  }
+  fixUnticked.clear();
+  fixTyped.clear();
+  fixUndo = [];
+  const undo = document.getElementById('fix-tags-undo');
+  if (undo) undo.hidden = true;
+  setFixProgress(null);
+  setFixSaving(false);
+  renderFixPreview();
+  const modal = document.getElementById('fix-tags-modal');
+  if (modal) modal.style.display = 'flex';
+  document.getElementById('fix-tags-apply')?.focus();
+}
+
+function closeFixTagsDialog() {
+  if (fixSaving) {
+    fixStopRequested = true;
+    return;
+  }
+  const modal = document.getElementById('fix-tags-modal');
+  if (modal) modal.style.display = 'none';
+}
+
+function setupFixTagsDialog() {
+  document.getElementById('btn-fix-tags')?.addEventListener('click', openFixTagsDialog);
+  document.getElementById('fix-tags-close')?.addEventListener('click', closeFixTagsDialog);
+  document.getElementById('fix-tags-cancel')?.addEventListener('click', closeFixTagsDialog);
+  document.getElementById('fix-tags-modal')?.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeFixTagsDialog();
+  });
+  document.getElementById('fix-tags-options')?.addEventListener('change', () => {
+    const undo = document.getElementById('fix-tags-undo');
+    if (undo) undo.hidden = true;
+    renderFixPreview();
+  });
+
+  document.getElementById('fix-tags-all')?.addEventListener('change', e => {
+    const tick = (e.target as HTMLInputElement).checked;
+    for (const fix of fixList) {
+      if (tick) fixUnticked.delete(fix.track.id);
+      else fixUnticked.add(fix.track.id);
+    }
+    document.querySelectorAll<HTMLInputElement>('#fix-tags-body .fix-col-select input').forEach(box => {
+      box.checked = tick;
+      box.closest('tr')?.classList.toggle('unticked', !tick);
+    });
+    updateFixSummary();
+  });
+
+  const body = document.getElementById('fix-tags-body');
+  body?.addEventListener('change', e => {
+    const box = (e.target as HTMLElement).closest<HTMLInputElement>('.fix-col-select input');
+    if (!box) return;
+    const id = Number(box.dataset.id);
+    if (box.checked) fixUnticked.delete(id);
+    else fixUnticked.add(id);
+    box.closest('tr')?.classList.toggle('unticked', !box.checked);
+    updateFixSummary();
+  });
+  body?.addEventListener('input', e => {
+    const input = (e.target as HTMLElement).closest<HTMLInputElement>('input.fix-new');
+    if (!input) return;
+    const id = Number(input.dataset.id);
+    const field = input.dataset.field as TagField;
+    const fix = fixList.find(f => f.track.id === id);
+    if (!fix) return;
+    if (input.value === fix.after[field]) fixTyped.delete(`${id}:${field}`);
+    else fixTyped.set(`${id}:${field}`, input.value);
+    input.classList.toggle('invalid', !input.value.trim());
+    // Typing in a row means it should be saved
+    if (fixUnticked.delete(id)) {
+      const box = input.closest('tr')?.querySelector<HTMLInputElement>('.fix-col-select input');
+      if (box) box.checked = true;
+      input.closest('tr')?.classList.remove('unticked');
+    }
+    updateFixSummary();
+  });
+
+  document.getElementById('fix-tags-apply')?.addEventListener('click', async () => {
+    const { edits, problem } = pendingFixes();
+    if (problem || edits.length === 0 || fixSaving) return;
+    const { undo, error, stopped } = await saveTagEdits(edits, 'Saving');
+    fixUndo = undo;
+    // Songs left unticked stay unticked, so a second Save doesn't change them by surprise
+    fixTyped.clear();
+    renderFixPreview();
+    const undoBtn = document.getElementById('fix-tags-undo');
+    if (undoBtn) undoBtn.hidden = undo.length === 0;
+    const saved = `Saved changes to ${plural(undo.length, 'song')}`;
+    if (error) showToast(`${undo.length > 0 ? `${saved}, then stopped. ` : ''}${error}`, 'error', 10000);
+    else if (stopped) showToast(`${saved}, then stopped.`, 'info');
+    else showToast(`${saved}.`, 'success', 4000);
+  });
+
+  document.getElementById('fix-tags-undo')?.addEventListener('click', async () => {
+    if (fixSaving || fixUndo.length === 0) return;
+    const byId = new Map(currentTracks.map(t => [t.id, t]));
+    const edits = fixUndo
+      .map(u => ({ track: byId.get(u.id), edit: u.edit }))
+      .filter((u): u is { track: Track; edit: TagEdit } => !!u.track);
+    const { undo, error } = await saveTagEdits(edits, 'Undoing');
+    const restored = new Set(undo.map(u => u.id));
+    fixUndo = fixUndo.filter(u => !restored.has(u.id));
+    const undoBtn = document.getElementById('fix-tags-undo');
+    if (undoBtn) undoBtn.hidden = fixUndo.length === 0;
+    renderFixPreview();
+    if (error) showToast(`Put back ${plural(undo.length, 'song')}, then stopped. ${error}`, 'error', 10000);
+    else showToast(`Put back ${plural(undo.length, 'song')} as they were.`, 'success', 4000);
+  });
+}
+
 function setupEventListeners() {
   // Tabs Navigation
   // Switching tabs doesn't re-read the player (that takes a while); Refresh does
@@ -1941,6 +2232,7 @@ function setupEventListeners() {
 
   setupLibraryBrowser();
   setupBackupDialog();
+  setupFixTagsDialog();
   setupAddSongsDialog();
 
   // Hardware Physical Buttons

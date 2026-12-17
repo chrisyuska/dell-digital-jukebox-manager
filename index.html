@@ -264,13 +264,16 @@
                 </div>
                 <div class="table-actions">
                   <button class="btn btn-primary btn-sm" id="btn-add-songs" title="Add songs from this computer to the Dell DJ">
-                    <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add Songs
+                    <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Import
                   </button>
                   <button class="btn btn-secondary btn-sm" id="btn-refresh-tracks" title="Read the songs and playlists from the player again">
                     <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></svg> Refresh
                   </button>
+                  <button class="btn btn-secondary btn-sm" id="btn-fix-tags" title="Tidy up titles, artists and albums: capitals, track numbers, labels and more">
+                    <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l5 5L9 20H4v-5z"/><path d="M12.5 6.5l5 5"/></svg> Fix Titles
+                  </button>
                   <button class="btn btn-secondary btn-sm" id="btn-copy-to-computer" title="Copy songs from the Dell DJ to a folder on this computer">
-                    <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg> Copy to Computer
+                    <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg> Backup
                   </button>
                 </div>
               </div>
@@ -482,6 +485,66 @@
             <div class="confirm-actions">
               <button type="button" class="btn btn-secondary" id="add-songs-cancel">Cancel</button>
               <button type="button" class="btn btn-primary" id="add-songs-start" disabled>Add songs</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Fix song info: proposed changes to titles, artists and albums, reviewed before saving -->
+      <div class="modal-backdrop" id="fix-tags-modal" style="display: none;">
+        <div class="modal-card fix-tags-card" role="dialog" aria-modal="true" aria-labelledby="fix-tags-title">
+          <div class="modal-header">
+            <h3 id="fix-tags-title">Fix song info</h3>
+            <button type="button" class="modal-close" id="fix-tags-close" aria-label="Close">&times;</button>
+          </div>
+          <div class="modal-body">
+            <p class="backup-sub" id="fix-tags-scope"></p>
+
+            <div class="fix-tags-options" id="fix-tags-options">
+              <div class="fix-tags-group">
+                <strong>Fix</strong>
+                <label class="backup-check"><input type="checkbox" data-fix-field="title" checked /> Titles</label>
+                <label class="backup-check"><input type="checkbox" data-fix-field="artist" checked /> Artists</label>
+                <label class="backup-check"><input type="checkbox" data-fix-field="album" checked /> Albums</label>
+              </div>
+              <div class="fix-tags-group">
+                <label for="fix-tags-case"><strong>Capitals</strong></label>
+                <select id="fix-tags-case" class="fix-tags-select">
+                  <option value="fix-shouting">Fix ALL CAPS and all-lowercase</option>
+                  <option value="title-case">Title Case everything</option>
+                  <option value="none">Leave as they are</option>
+                </select>
+              </div>
+              <div class="fix-tags-group">
+                <strong>Remove</strong>
+                <label class="backup-check"><input type="checkbox" id="fix-tags-junk" checked /> Track numbers, file extensions, underscores</label>
+                <label class="backup-check"><input type="checkbox" id="fix-tags-labels" checked /> Labels like [Explicit] and (Official Video)</label>
+                <label class="backup-check"><input type="checkbox" id="fix-tags-split" checked /> The artist's name at the start of a title</label>
+              </div>
+            </div>
+
+            <div class="fix-tags-heading">
+              <label class="backup-check"><input type="checkbox" id="fix-tags-all" /> <strong id="fix-tags-count"></strong></label>
+              <span class="backup-hint">Untick songs to leave them as they are. Click a new value to edit it.</span>
+            </div>
+            <div class="fix-tags-table-wrap">
+              <table class="fix-tags-table">
+                <thead>
+                  <tr><th class="fix-col-select"></th><th>Title</th><th>Artist</th><th>Album</th></tr>
+                </thead>
+                <tbody id="fix-tags-body"></tbody>
+              </table>
+            </div>
+
+            <div class="fix-tags-progress" id="fix-tags-progress" role="status" aria-live="polite" hidden>
+              <span id="fix-tags-progress-text"></span>
+              <div class="activity-progress"><div class="activity-progress-fill" id="fix-tags-progress-fill"></div></div>
+            </div>
+
+            <div class="confirm-actions">
+              <button type="button" class="btn btn-secondary" id="fix-tags-undo" hidden>Undo</button>
+              <button type="button" class="btn btn-secondary" id="fix-tags-cancel">Cancel</button>
+              <button type="button" class="btn btn-primary" id="fix-tags-apply" disabled>Save changes</button>
             </div>
           </div>
         </div>

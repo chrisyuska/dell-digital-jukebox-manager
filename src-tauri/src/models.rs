@@ -16,6 +16,17 @@ pub struct Track {
     pub codec: String,
 }
 
+/// New text for some of a track's tags; a field left out stays as it is
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TagEdit {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub album: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Playlist {
     pub id: u32,

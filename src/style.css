@@ -1156,10 +1156,19 @@ body {
 /* TABLE TOOLBAR */
 .table-toolbar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 14px;
-  gap: 12px;
+  gap: 10px 12px;
+}
+
+/* The buttons move to their own line under the search box when both don't fit: the search box
+   never gets narrower than its placeholder text */
+.table-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .search-box {
@@ -1170,7 +1179,7 @@ body {
   border: 1px solid var(--border-color);
   border-radius: 6px;
   padding: 6px 12px;
-  flex: 1;
+  flex: 1 1 280px;
   max-width: 400px;
 }
 
@@ -1408,6 +1417,11 @@ body {
 }
 .btn-success:hover {
   background-color: #2ea043;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .btn-sm { padding: 6px 12px; font-size: 12px; }
@@ -2173,3 +2187,142 @@ span.is-loading {
 .lcd-menu-arrow .svg-icon { width: 1.2em; height: 1.2em; stroke-width: 3; }
 .lcd-usb-icon { display: flex; align-items: center; justify-content: center; gap: 6px; }
 .lcd-usb-icon .svg-icon { stroke-width: 2.5; }
+
+/* Fix-song-info dialog */
+.fix-tags-card {
+  max-width: 980px;
+  width: 94%;
+}
+
+.fix-tags-card .modal-body {
+  max-height: 86vh;
+  gap: 14px;
+}
+
+.fix-tags-options {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: 24px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+
+.fix-tags-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fix-tags-select {
+  background-color: var(--bg-app);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-primary);
+  padding: 6px 8px;
+  font: inherit;
+}
+
+.fix-tags-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.fix-tags-heading input,
+.fix-col-select input {
+  accent-color: var(--accent-blue);
+  cursor: pointer;
+}
+
+.fix-tags-table-wrap {
+  min-height: 120px;
+  max-height: 42vh;
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-app);
+}
+
+.fix-tags-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.fix-tags-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-card);
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.fix-tags-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-color);
+  vertical-align: top;
+  overflow: hidden;
+}
+
+.fix-tags-table .fix-col-select {
+  width: 36px;
+  padding-right: 0;
+}
+
+.fix-tags-table tr.unticked td:not(.fix-col-select) {
+  opacity: 0.45;
+}
+
+.fix-same {
+  display: block;
+  padding-top: 5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fix-old {
+  color: var(--text-muted);
+  font-size: 12px;
+  text-decoration: line-through;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-bottom: 3px;
+}
+
+input[type="text"].fix-new {
+  width: 100%;
+  padding: 4px 8px;
+  font-size: 13px;
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+input[type="text"].fix-new.invalid {
+  border-color: var(--accent-danger);
+}
+
+.fix-tags-empty {
+  text-align: center;
+  color: var(--text-muted);
+  padding: 24px !important;
+}
+
+.fix-tags-progress[hidden],
+#fix-tags-undo[hidden] {
+  display: none;
+}
+
+.fix-tags-progress span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

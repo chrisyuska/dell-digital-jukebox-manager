@@ -1,4 +1,4 @@
-use crate::models::{DeviceStatus, LcdDisplayState, Playlist, Track};
+use crate::models::{DeviceStatus, LcdDisplayState, Playlist, TagEdit, Track};
 use crate::protocol::backup::{self, BackupStatus};
 use crate::protocol::dell_dj::{get_debug_logs, DjManager};
 use crate::protocol::driver_detector::{DriverDetector, DriverStatus};
@@ -28,6 +28,15 @@ pub async fn get_tracks(force_simulation: Option<bool>) -> Result<Vec<Track>, St
 pub async fn delete_track_file(track_id: u32, force_simulation: Option<bool>) -> Result<(), String> {
     let sim = force_simulation.unwrap_or(false);
     tokio::task::spawn_blocking(move || DjManager::delete_track(track_id, sim))
+        .await
+        .map_err(|e| format!("Task join error: {}", e))?
+}
+
+/// Change a track's title, artist or album; resolves to the track as changed
+#[tauri::command]
+pub async fn update_track_tags(track_id: u32, edit: TagEdit, force_simulation: Option<bool>) -> Result<Track, String> {
+    let sim = force_simulation.unwrap_or(false);
+    tokio::task::spawn_blocking(move || DjManager::update_track_tags(track_id, &edit, sim))
         .await
         .map_err(|e| format!("Task join error: {}", e))?
 }

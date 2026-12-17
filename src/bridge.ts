@@ -1,4 +1,5 @@
 // Dell Digital Jukebox Manager - calls into the Rust side of the desktop app (Tauri)
+import type { TagEdit } from './tagCleanup';
 import type { BackupStatus, DebugInfo, DeviceStatus, DriverStatus, LcdDisplayState, Playlist, ScanResult, Track, UploadStatus } from './utils';
 
 type Invoke = (command: string, args?: Record<string, unknown>) => Promise<any>;
@@ -39,6 +40,11 @@ export class BackendBridge {
 
   deleteTrack(id: number): Promise<void> {
     return this.call('delete_track_file', { trackId: id });
+  }
+
+  /** Change a song's title, artist or album; resolves to the song as changed */
+  updateTrackTags(id: number, edit: TagEdit): Promise<Track> {
+    return this.call('update_track_tags', { trackId: id, edit });
   }
 
   setOwnerName(newOwner: string): Promise<void> {

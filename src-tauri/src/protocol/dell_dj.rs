@@ -1,4 +1,4 @@
-use crate::models::{DeviceStatus, LcdDisplayState, Playlist, Track};
+use crate::models::{DeviceStatus, LcdDisplayState, Playlist, TagEdit, Track};
 #[cfg(target_os = "windows")]
 use crate::protocol::hidden_command;
 use crate::protocol::njb::{self, TagValue, TrackTag};
@@ -648,6 +648,84 @@ impl DjManager {
         sim.delete_track(track_id)
     }
 
+    /// The longest title, artist or album name the app writes, in characters
+    pub const MAX_TAG_CHARS: usize = 250;
+
+    /// The tags to write for an edit, as (player label, trimmed text), checked first
+    pub fn validate_tag_edit(edit: &TagEdit) -> Result<Vec<(&'static str, String)>, String> {
+        let mut fields = Vec::new();
+        for (label, name, value) in [
+            ("TITLE", "title", &edit.title),
+            ("ARTIST", "artist", &edit.artist),
+            ("ALBUM", "album", &edit.album),
+        ] {
+            let Some(value) = value else { continue };
+            let value = value.trim();
+            if value.is_empty() {
+                return Err(format!("The {} can't be empty.", name));
+            }
+            if value.chars().any(char::is_control) {
+                return Err(format!("The {} can't contain line breaks or tabs.", name));
+            }
+            if value.chars().count() > Self::MAX_TAG_CHARS {
+                return Err(format!("That {} is too long ({} characters at most).", name, Self::MAX_TAG_CHARS));
+            }
+            fields.push((label, value.to_string()));
+        }
+        if fields.is_empty() {
+            return Err("Nothing to change.".to_string());
+        }
+        Ok(fields)
+    }
+
+    fn apply_tag_edit(track: &mut Track, fields: &[(&str, String)]) {
+        for (label, value) in fields {
+            match *label {
+                "TITLE" => track.title = value.clone(),
+                "ARTIST" => track.artist = value.clone(),
+                "ALBUM" => track.album = value.clone(),
+                _ => {}
+            }
+        }
+    }
+
+    /// Change a track's title, artist or album on the player; returns the track as changed
+    pub fn update_track_tags(track_id: u32, edit: &TagEdit, force_simulation: bool) -> Result<Track, String> {
+        let fields = Self::validate_tag_edit(edit)?;
+        if Self::use_hardware(force_simulation)? {
+            let mut track = HARDWARE_CACHE
+                .lock()
+                .unwrap()
+                .tracks
+                .iter()
+                .find(|t| t.id == track_id)
+                .cloned()
+                .ok_or("That song isn't on the player any more. Refresh and try again.")?;
+            let to_send = fields.clone();
+            njb::run("edit track tags", COMMAND_TIMEOUT, move |device| {
+                let pairs: Vec<(&str, &str)> = to_send.iter().map(|(l, v)| (*l, v.as_str())).collect();
+                device.replace_text_tags(track_id, &pairs)
+            })
+            .map_err(|e| format!("Couldn't change \"{}\": {}", track.title, e))?;
+
+            Self::apply_tag_edit(&mut track, &fields);
+            let mut cache = HARDWARE_CACHE.lock().unwrap();
+            if let Some(cached) = cache.tracks.iter_mut().find(|t| t.id == track_id) {
+                *cached = track.clone();
+            }
+            return Ok(track);
+        }
+
+        let mut sim = SIMULATOR.lock().unwrap();
+        let track = sim
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == track_id)
+            .ok_or("That song doesn't exist any more.")?;
+        Self::apply_tag_edit(track, &fields);
+        Ok(track.clone())
+    }
+
     /// The player keeps about 100 bytes of owner name; 79 leaves room and matches the input box
     pub fn validate_owner_name(name: &str) -> Result<&str, String> {
         let name = name.trim();
@@ -1112,6 +1190,35 @@ mod tests {
         assert!(DjManager::validate_owner_name(&"x".repeat(80)).is_err());
         // The limit is in bytes: 40 two-byte letters are 80 bytes
         assert!(DjManager::validate_owner_name(&"é".repeat(40)).is_err());
+    }
+
+    #[test]
+    fn test_validate_tag_edit() {
+        let edit = TagEdit { title: Some("  Hey Jude ".into()), artist: None, album: Some("1".into()) };
+        assert_eq!(
+            DjManager::validate_tag_edit(&edit).unwrap(),
+            vec![("TITLE", "Hey Jude".to_string()), ("ALBUM", "1".to_string())]
+        );
+        assert!(DjManager::validate_tag_edit(&TagEdit::default()).is_err());
+        assert!(DjManager::validate_tag_edit(&TagEdit { title: Some("  ".into()), ..Default::default() }).is_err());
+        assert!(DjManager::validate_tag_edit(&TagEdit { artist: Some("a\nb".into()), ..Default::default() }).is_err());
+        let long = "x".repeat(DjManager::MAX_TAG_CHARS + 1);
+        assert!(DjManager::validate_tag_edit(&TagEdit { album: Some(long), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn test_update_track_tags_simulation() {
+        let _guard = sim_lock();
+        let id = SIMULATOR.lock().unwrap().tracks[0].id;
+        let before = SIMULATOR.lock().unwrap().tracks[0].clone();
+        let edit = TagEdit { title: Some("New Title".into()), ..Default::default() };
+        let track = DjManager::update_track_tags(id, &edit, true).unwrap();
+        assert_eq!(track.title, "New Title");
+        assert_eq!(track.artist, before.artist);
+        assert_eq!(SIMULATOR.lock().unwrap().tracks[0].title, "New Title");
+        assert!(DjManager::update_track_tags(u32::MAX, &edit, true).is_err());
+        // Put it back for the other tests
+        SIMULATOR.lock().unwrap().tracks[0] = before;
     }
 
     #[test]

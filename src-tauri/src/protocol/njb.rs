@@ -135,6 +135,7 @@ struct Api {
     get_track_fd: unsafe extern "C" fn(Njb, u32, u32, c_int, Option<XferCallback>, *mut c_void) -> c_int,
     send_track: unsafe extern "C" fn(Njb, *const c_char, *mut Songid, Option<XferCallback>, *mut c_void, *mut u32) -> c_int,
     delete_track: unsafe extern "C" fn(Njb, u32) -> c_int,
+    replace_track_tag: unsafe extern "C" fn(Njb, u32, *mut Songid) -> c_int,
     reset_get_playlist: unsafe extern "C" fn(Njb),
     get_playlist: unsafe extern "C" fn(Njb) -> *mut NjbPlaylist,
     delete_playlist: unsafe extern "C" fn(Njb, u32) -> c_int,
@@ -188,6 +189,7 @@ impl Api {
             get_track_fd: sym!("NJB_Get_Track_fd"),
             send_track: sym!("NJB_Send_Track"),
             delete_track: sym!("NJB_Delete_Track"),
+            replace_track_tag: sym!("NJB_Replace_Track_Tag"),
             reset_get_playlist: sym!("NJB_Reset_Get_Playlist"),
             get_playlist: sym!("NJB_Get_Playlist"),
             delete_playlist: sym!("NJB_Delete_Playlist"),
@@ -660,6 +662,35 @@ impl Device {
 
     pub fn delete_track(&mut self, track_id: u32) -> Result<(), String> {
         if unsafe { (self.api.delete_track)(self.njb(), track_id) } == -1 {
+            return Err(self.errors());
+        }
+        Ok(())
+    }
+
+    /// Change some of a track's text tags, such as ("TITLE", "…"). On the Dell DJ libnjb sends
+    /// only the frames given, so the track's other tags stay as they are.
+    pub fn replace_text_tags(&mut self, track_id: u32, fields: &[(&str, &str)]) -> Result<(), String> {
+        if fields.is_empty() {
+            return Ok(());
+        }
+        let api = self.api;
+        let frames = fields
+            .iter()
+            .map(|(label, value)| Ok((cstring(label)?, cstring(value)?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        let rc = unsafe {
+            let song = (api.songid_new)();
+            if song.is_null() {
+                return Err("libnjb couldn't allocate a track tag.".to_string());
+            }
+            for (label, value) in &frames {
+                (api.songid_addframe)(song, (api.frame_new_string)(label.as_ptr(), value.as_ptr()));
+            }
+            let rc = (api.replace_track_tag)(self.njb(), track_id, song);
+            (api.songid_destroy)(song);
+            rc
+        };
+        if rc == -1 {
             return Err(self.errors());
         }
         Ok(())

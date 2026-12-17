@@ -47,6 +47,7 @@ pub fn run() {
             get_device_status,
             get_tracks,
             delete_track_file,
+            update_track_tags,
             set_device_owner,
             get_playlists,
             create_new_playlist,
