@@ -1095,6 +1095,7 @@ function startPlaybackTicker() {
   if (playbackInterval) clearInterval(playbackInterval);
 
   playbackInterval = setInterval(() => {
+    if (isScanning()) return; // the scan moves the clock
     if (currentLcdState && currentLcdState.is_playing && currentLcdState.screen_mode === 'now_playing') {
       const active = activeTrack();
       if (active && usesRealAudio(active)) {
@@ -1242,6 +1243,11 @@ async function loadWantedAudio() {
       audioUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
       deviceAudio.src = audioUrl;
       audioTrackId = id;
+      // Start where the clock is, in case the song was scanned forward while it was copying
+      if (activeTrack()?.id === id && currentLcdState && currentLcdState.elapsed_sec > 0) {
+        deviceAudio.currentTime = currentLcdState.elapsed_sec;
+      }
+      if (isScanning()) return; // the scan's end starts playback
       if (currentLcdState?.is_playing && activeTrack()?.id === id) {
         await deviceAudio.play().catch(err => {
           showToast(`Couldn't start playback: ${err}`, 'error');
@@ -1892,6 +1898,92 @@ async function prevTrack() {
   }
 }
 
+// ---------- Holding fast-forward or rewind scans through the song, like the real player ----------
+// A tap skips to the next/previous song. Held, playback pauses and the clock scans faster and
+// faster until it's let go. Forward stops at 10 seconds left, rewind at 0:00, and the clock waits
+// there until the button is let go. Then the song plays from that spot, even if it was paused.
+const SCAN_HOLD_MS = 500; // how long a press counts as a hold
+const SCAN_TICK_MS = 100;
+const SCAN_STOP_BEFORE_END_SEC = 10;
+let scanTimer: ReturnType<typeof setInterval> | null = null;
+let scanHoldTimer: ReturnType<typeof setTimeout> | null = null;
+let scanPos = 0; // seconds into the song, kept fractional while scanning
+let scanStartedAt = 0;
+let scanHeld = false; // the press became a hold, so its click doesn't skip
+
+/** Song seconds per real second: 4x, doubling every second of holding, up to 64x (a 3-minute song takes ~6 s) */
+function scanRate(heldMs: number): number {
+  return Math.min(64, 4 * 2 ** Math.floor(heldMs / 1000));
+}
+
+function isScanning(): boolean {
+  return scanTimer !== null;
+}
+
+function startScan(direction: 1 | -1) {
+  const lcd = currentLcdState;
+  const track = activeTrack();
+  if (!lcd || !track || lcd.screen_mode !== 'now_playing') return;
+  scanHeld = true;
+  scanPos = audioTrackId === track.id ? deviceAudio.currentTime : lcd.elapsed_sec;
+  // Forward stops 10 seconds from the end (or where it is, if already past that)
+  const limit = direction > 0 ? Math.max(scanPos, lcd.total_sec - SCAN_STOP_BEFORE_END_SEC) : 0;
+  scanStartedAt = Date.now();
+  deviceAudio.pause();
+  scanTimer = setInterval(() => {
+    const state = currentLcdState;
+    if (!state || activeTrack()?.id !== track.id) {
+      stopScan(false);
+      return;
+    }
+    const step = direction * scanRate(Date.now() - scanStartedAt) * (SCAN_TICK_MS / 1000);
+    scanPos = direction > 0 ? Math.min(limit, scanPos + step) : Math.max(limit, scanPos + step);
+    state.elapsed_sec = Math.floor(scanPos);
+    renderLcdClock(state);
+  }, SCAN_TICK_MS);
+}
+
+/** End a scan when the button is let go, and play on from there (`resume` false: the song changed) */
+async function stopScan(resume = true) {
+  if (scanHoldTimer) clearTimeout(scanHoldTimer);
+  scanHoldTimer = null;
+  if (!scanTimer) return;
+  clearInterval(scanTimer);
+  scanTimer = null;
+  if (!resume) return;
+  const track = activeTrack();
+  if (track && audioTrackId === track.id) deviceAudio.currentTime = scanPos;
+  if (currentLcdState?.is_playing) {
+    syncDeviceAudio();
+  } else {
+    await togglePlayPause();
+  }
+}
+
+/** A tap does `onTap`; a hold scans in `direction` */
+function setupScanButton(btn: HTMLElement, direction: 1 | -1, onTap: () => void) {
+  btn.addEventListener('pointerdown', (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    btn.setPointerCapture(e.pointerId);
+    scanHeld = false;
+    stopScan();
+    scanHoldTimer = setTimeout(() => {
+      scanHoldTimer = null;
+      startScan(direction);
+    }, SCAN_HOLD_MS);
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    btn.addEventListener(ev, () => stopScan());
+  }
+  btn.addEventListener('click', () => {
+    if (scanHeld) {
+      scanHeld = false;
+      return;
+    }
+    onTap();
+  });
+}
+
 function showTab(tabId: string) {
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.getAttribute('data-tab') === tabId));
   document.querySelectorAll('.tab-content').forEach(c => c.classList.toggle('active', c.id === tabId));
@@ -2240,13 +2332,10 @@ function setupEventListeners() {
     await togglePlayPause();
   });
 
-  document.getElementById('hw-btn-next')?.addEventListener('click', () => {
-    nextTrack();
-  });
-
-  document.getElementById('hw-btn-prev')?.addEventListener('click', () => {
-    prevTrack();
-  });
+  const nextBtn = document.getElementById('hw-btn-next');
+  if (nextBtn) setupScanButton(nextBtn, 1, () => nextTrack());
+  const prevBtn = document.getElementById('hw-btn-prev');
+  if (prevBtn) setupScanButton(prevBtn, -1, () => prevTrack());
 
   // Home: top of the menu. Back: up one level, or from Now Playing to the list you came from.
   document.getElementById('hw-btn-home')?.addEventListener('click', async () => {
