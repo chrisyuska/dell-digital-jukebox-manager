@@ -195,11 +195,11 @@ jobs:
 
             Music manager for the Dell Digital Jukebox (1st or 2nd generation) and Dell Pocket DJ
 
+            ${{ steps.changelog.outputs.body }}
+
             ### Downloads
             - **Windows**: the `setup.exe` installer (recommended) or `.msi`. Includes libnjb and the USB driver installer.
             - **Debian / Ubuntu**: `.deb` (installs libnjb and the udev rule) or `.AppImage` (needs `sudo apt install libnjb5`)
-
-            ${{ steps.changelog.outputs.body }}
           releaseDraft: ${{ inputs.draft || false }}
           prerelease: ${{ inputs.prerelease || false }}
           args: ${{ matrix.args }}
