@@ -1166,6 +1166,9 @@ let audioLoadTimer: ReturnType<typeof setTimeout> | null = null;
 let audioLoadInFlight = false;
 let audioLoading: { title: string; percent: number } | null = null;
 let audioProgressTimer: ReturnType<typeof setInterval> | null = null;
+// The next song, copied while the current one finishes so it starts straight away
+const PREFETCH_BEFORE_END_SEC = 10;
+let prefetched: { id: number; bytes: Promise<ArrayBuffer>; state: 'copying' | 'ready' | 'failed' } | null = null;
 
 function audioMime(track: Track): string | null {
   switch (track.codec.toUpperCase()) {
@@ -1189,6 +1192,7 @@ function stopDeviceAudio() {
   audioUrl = null;
   audioTrackId = null;
   wantedAudioTrackId = null;
+  prefetched = null;
   if (audioLoadTimer) clearTimeout(audioLoadTimer);
   audioLoadTimer = null;
 }
@@ -1242,21 +1246,30 @@ async function loadWantedAudio() {
   const mime = track ? audioMime(track) : null;
   if (!track || !mime) return;
 
+  // Use the copy made ahead of time, if this is the song that was prefetched
+  const early = prefetched?.id === id && prefetched.state !== 'failed' ? prefetched : null;
+  if (early) prefetched = null;
+
   audioLoadInFlight = true;
-  audioLoading = { title: track.title, percent: 0 };
-  updateDeviceActivity();
-  audioProgressTimer = setInterval(async () => {
-    try {
-      const pct = await bridge.getTrackAudioProgress();
-      if (audioLoading) {
-        audioLoading.percent = pct;
-        updateDeviceActivity();
-      }
-    } catch {}
-  }, 400);
+  if (early?.state !== 'ready') {
+    audioLoading = { title: track.title, percent: 0 };
+    updateDeviceActivity();
+    audioProgressTimer = setInterval(async () => {
+      try {
+        const pct = await bridge.getTrackAudioProgress();
+        if (audioLoading) {
+          audioLoading.percent = pct;
+          updateDeviceActivity();
+        }
+      } catch {}
+    }, 400);
+  }
 
   try {
-    const bytes = await afterCurrentSong(bridge.getTrackAudio(id));
+    const bytes = await (early
+      // A failed prefetch gets one more try, which reports the error if it fails again
+      ? early.bytes.catch(() => afterCurrentSong(bridge.getTrackAudio(id)))
+      : afterCurrentSong(bridge.getTrackAudio(id)));
     // Only use it if it's still the selected track
     if (wantedAudioTrackId === id && isHardwareActive()) {
       if (audioUrl) URL.revokeObjectURL(audioUrl);
@@ -1292,6 +1305,33 @@ async function loadWantedAudio() {
 deviceAudio.addEventListener('ended', () => {
   nextTrack({ auto: true });
 });
+
+/**
+ * Near the end of a song, copy the next one in the queue off the player, so it starts as soon as
+ * this one ends instead of after a few seconds of copying. One song is kept ahead, in memory.
+ */
+function prefetchNextSong() {
+  if (!isHardwareActive() || audioLoadInFlight || backupStatus?.running || uploadStatus?.running) return;
+  if (audioTrackId === null || activeTrack()?.id !== audioTrackId) return;
+  if (!Number.isFinite(deviceAudio.duration)
+    || deviceAudio.duration - deviceAudio.currentTime > PREFETCH_BEFORE_END_SEC) return;
+  const queue = queueTracks();
+  const next = queue[(activeTrackIndex + 1) % queue.length];
+  if (!next || next.id === audioTrackId || next.id === failedAudioTrackId || !audioMime(next)) return;
+  // Already done or tried, or another copy is still going (the player does one thing at a time)
+  if (prefetched?.id === next.id || prefetched?.state === 'copying') return;
+
+  const entry: NonNullable<typeof prefetched> = { id: next.id, bytes: bridge.getTrackAudio(next.id), state: 'copying' };
+  prefetched = entry;
+  entry.bytes.then(
+    () => { entry.state = 'ready'; },
+    err => {
+      entry.state = 'failed';
+      console.warn(`Couldn't copy "${next.title}" ahead of time:`, err);
+    },
+  );
+}
+deviceAudio.addEventListener('timeupdate', prefetchNextSong);
 
 // Backlight: only the hardware buttons and the roller wake it (their own handlers do that).
 // Track changes, auto-advance and table clicks don't, matching the real player.
