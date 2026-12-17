@@ -8,18 +8,12 @@ use the same protocol and are recognized, but haven't been tested yet.
 
 ## Features
 
-- **Browse** the player's music by artist, album, playlist or genre, or as one list, with search
-- **Play on the computer**: play the player's songs through the computer's speakers (MP3 and WAV;
-  WMA too on Windows)
-- **Add songs**: add MP3, WMA and WAV songs from the computer, picking files or whole folders.
-  Songs the player already has are skipped
-- **Copy to the computer**: back the player's songs up into `Artist/Album/NN - Title` folders, with
-  tags and `.m3u8` playlists. Stop any time; the next copy picks up where it left off
-- **Playlists**: create and delete playlists on the player
-- **Delete songs** from the player
-- **Owner name**: change the name stored on the player
-- **Storage**: see how full the drive is
-- **Simulator**: with no player plugged in, the app shows a simulated Dell DJ with demo songs
+- **Browse** The player's music by artist, album, playlist or genre, or as one list, with search
+- **Playback**: Play the player's songs through the computer's speakers
+- **Manage**: Add MP3, WMA and WAV songs or playlists to your player - or delete them
+- **Backup**: Back the player's songs and playlists up into organized folders on your computer
+- **Fix titles**: Clean up and edit song titles, artists and albums
+- **Emulator**: Don't have a Dell DJ? Play around with a simulated Dell DJ with demo songs
 
 ## Install
 
@@ -71,7 +65,7 @@ include it in bug reports.
 ## License
 
 MIT, see [LICENSE](LICENSE). The installers also contain libnjb, libusb-win32, libwdi, libusb and the
-Inter font, under their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Inter and Jersey 15 fonts, under their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 This project isn't affiliated with or endorsed by Dell or Creative Technology. Dell and Dell Digital
 Jukebox are trademarks of Dell Inc.; Creative is a trademark of Creative Technology Ltd.
