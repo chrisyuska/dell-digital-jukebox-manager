@@ -119,6 +119,12 @@ async function init() {
   // whether hardware is attached and can show loading placeholders for everything read over USB.
   await refreshDeviceStatus();
 
+  // The startup size is a guess: once laid out, grow the window if the page needs a few more pixels
+  requestAnimationFrame(() => {
+    const overflow = document.documentElement.scrollHeight - window.innerHeight;
+    if (overflow > 0) bridge.fitWindowToContent(document.documentElement.scrollHeight).catch(() => {});
+  });
+
   // Periodic device status poll
   setInterval(refreshDeviceStatus, 5000);
   setInterval(refreshDriverStatus, 10000);

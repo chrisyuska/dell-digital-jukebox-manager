@@ -31,6 +31,26 @@ fn size_main_window(window: &tauri::WebviewWindow) {
     let _ = window.show();
 }
 
+/// Grow the window so the page's content fits without a vertical scrollbar, capped to the
+/// monitor's usable area. The page measures itself once it's laid out and asks for this.
+#[tauri::command]
+fn fit_window_to_content(window: tauri::WebviewWindow, content_height: f64) {
+    let (Ok(Some(monitor)), Ok(inner), Ok(outer)) = (window.current_monitor(), window.inner_size(), window.outer_size()) else {
+        return;
+    };
+    let scale = monitor.scale_factor();
+    let cur_w = inner.width as f64 / scale;
+    let cur_h = inner.height as f64 / scale;
+    // Title bar and borders take up part of the usable area too
+    let frame_h = outer.height.saturating_sub(inner.height) as f64 / scale;
+    let avail_h = monitor.work_area().size.height as f64 / scale - frame_h;
+    let height = content_height.ceil().min(avail_h);
+    if height > cur_h {
+        let _ = window.set_size(tauri::LogicalSize::new(cur_w, height));
+        let _ = window.center();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -44,6 +64,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            fit_window_to_content,
             get_device_status,
             get_tracks,
             delete_track_file,

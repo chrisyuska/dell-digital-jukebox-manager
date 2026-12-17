@@ -88,6 +88,11 @@ export class BackendBridge {
     return this.call('install_system_driver');
   }
 
+  /** Grow the window so `contentHeight` (CSS pixels) fits, as far as the screen allows */
+  fitWindowToContent(contentHeight: number): Promise<void> {
+    return this.call('fit_window_to_content', { contentHeight });
+  }
+
   getAppVersion(): Promise<string> {
     return this.call('get_app_version');
   }
