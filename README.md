@@ -14,9 +14,9 @@ only runs on Windows XP so here we are.
 If you're reviving one, you might want to replace the battery too. They're available online for
 less than $20.
 
-![Dell Digital Jukebox Manager browsing a library and playing a song on the simulated player](docs/ddjm-v0.8.0-demo.gif)
-
 ## Features
+
+![Dell Digital Jukebox Manager browsing a library and playing a song on the simulated player](docs/ddjm-v0.8.0-demo.gif)
 
 - **Browse**: View the player's music by artist, album, playlist, or genre - with search
 - **Playback**: Play the player's songs through the computer's speakers
