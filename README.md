@@ -1,10 +1,18 @@
 # Dell Digital Jukebox Manager
 
-A desktop app for managing the music on a Dell Digital Jukebox, the MP3 player Dell sold in
+A modern desktop app for managing the music on a Dell Digital Jukebox, the MP3 player Dell sold in
 2003–2005. It runs on Windows and Linux.
 
 Tested with a 1st-generation Dell Digital Jukebox. The 2nd-generation Dell DJ and the Dell Pocket DJ
 use the same protocol and are recognized, but haven't been tested yet.
+
+## Why?
+
+Because I found my old jukebox recently and wanted to revive it. The original management software
+only runs on Windows XP so here we are.
+
+If you're reviving one, you might want to replace the battery too. They're available online for
+less than $20.
 
 ![Dell Digital Jukebox Manager browsing a library and playing a song on the simulated player](docs/ddjm-v0.8.0-demo.gif)
 
@@ -61,8 +69,7 @@ pwsh -File drivers\build-libwdi.ps1   # wdi-simple.exe -> drivers
 
 On Linux, `sudo apt install libnjb5`.
 
-The **Logs / Diagnostics** button shows what the app sent to the player and what came back. Please
-include it in bug reports.
+Please include logs from the **Logs / Diagnostics** button in bug reports.
 
 ## License
 
