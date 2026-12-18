@@ -6,9 +6,11 @@ A desktop app for managing the music on a Dell Digital Jukebox, the MP3 player D
 Tested with a 1st-generation Dell Digital Jukebox. The 2nd-generation Dell DJ and the Dell Pocket DJ
 use the same protocol and are recognized, but haven't been tested yet.
 
+![Dell Digital Jukebox Manager browsing a library and playing a song on the simulated player](docs/ddjm-v0.8.0-demo.gif)
+
 ## Features
 
-- **Browse** The player's music by artist, album, playlist or genre, or as one list, with search
+- **Browse**: View the player's music by artist, album, playlist, or genre - with search
 - **Playback**: Play the player's songs through the computer's speakers
 - **Manage**: Add MP3, WMA and WAV songs or playlists to your player - or delete them
 - **Backup**: Back the player's songs and playlists up into organized folders on your computer
