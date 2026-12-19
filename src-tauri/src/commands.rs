@@ -249,8 +249,11 @@ pub async fn pick_song_files(app: tauri::AppHandle) -> Result<Vec<String>, Strin
     tokio::task::spawn_blocking(move || {
         app.dialog()
             .file()
-            .set_title("Choose songs to add to the Dell DJ")
-            .add_filter("Songs the Dell DJ plays", &["mp3", "wma", "wav", "MP3", "WMA", "WAV"])
+            .set_title("Choose songs or playlists to add to the Dell DJ")
+            .add_filter(
+                "Songs the Dell DJ plays, and playlists",
+                &["mp3", "wma", "wav", "m3u", "m3u8", "MP3", "WMA", "WAV", "M3U", "M3U8"],
+            )
             .blocking_pick_files()
             .unwrap_or_default()
             .into_iter()

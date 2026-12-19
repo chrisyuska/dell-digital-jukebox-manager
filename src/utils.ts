@@ -100,9 +100,20 @@ export interface FoundSong {
   album: string;
 }
 
-/** The songs in what was picked, and what was left out */
+/** A playlist file (.m3u or .m3u8) found in what was picked */
+export interface FoundPlaylist {
+  path: string;
+  name: string;
+  /** Its songs that can be added, in order, as paths in ScanResult.songs */
+  songs: string[];
+  /** Entries left out: missing files, songs the player can't play, web addresses */
+  missing: number;
+}
+
+/** The songs and playlists in what was picked, and what was left out */
 export interface ScanResult {
   songs: FoundSong[];
+  playlists: FoundPlaylist[];
   other_audio: number;
   other_kinds: string[];
   too_big: number;
@@ -509,4 +520,50 @@ export function markDuplicateSongs<T extends { artist: string; album: string; ti
     seen.add(key);
     return { song, duplicate };
   });
+}
+
+/**
+ * Playlists picked to add, each marked `exists` if the player has one with its name or one
+ * picked earlier has it: the player can't hold two playlists with one name
+ */
+export function markExistingPlaylists<T extends { name: string }>(
+  picked: T[],
+  onPlayer: { name: string }[],
+): { playlist: T; exists: boolean }[] {
+  const seen = new Set(onPlayer.map(p => p.name.trim()));
+  return picked.map(playlist => {
+    const name = playlist.name.trim();
+    const exists = seen.has(name);
+    seen.add(name);
+    return { playlist, exists };
+  });
+}
+
+/** A picked playlist's songs as song keys, in order, to find them on the player once they're added */
+export function playlistSongKeys(playlist: FoundPlaylist, picked: FoundSong[]): string[] {
+  const byPath = new Map(picked.map(s => [s.path, s]));
+  return playlist.songs.flatMap(path => {
+    const song = byPath.get(path);
+    return song ? [songKey(song)] : [];
+  });
+}
+
+/**
+ * The player's tracks for songs given by key, in order and each once, and how many aren't on the
+ * player (e.g. a song that couldn't be added)
+ */
+export function trackIdsForSongKeys(keys: string[], tracks: Track[]): { ids: number[]; missing: number } {
+  const byKey = new Map<string, number>();
+  for (const t of tracks) {
+    const key = songKey(t);
+    if (!byKey.has(key)) byKey.set(key, t.id);
+  }
+  const ids: number[] = [];
+  let missing = 0;
+  for (const key of keys) {
+    const id = byKey.get(key);
+    if (id === undefined) missing++;
+    else if (!ids.includes(id)) ids.push(id);
+  }
+  return { ids, missing };
 }

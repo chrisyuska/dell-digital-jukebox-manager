@@ -207,7 +207,8 @@ fn write_playlists(dest: &Path, playlists: &[Playlist], all_tracks: &[Track], ma
     let dir = dest.join("Playlists");
     let mut written = 0;
     for pl in playlists {
-        let mut lines = vec!["#EXTM3U".to_string()];
+        // The name as it is, since the file's name can't hold every character
+        let mut lines = vec!["#EXTM3U".to_string(), format!("#PLAYLIST:{}", pl.name.trim())];
         for id in &pl.track_ids {
             let Some(track) = by_id.get(id) else { continue };
             let Some(rel) = manifest.tracks.get(&manifest_key(track)) else { continue };
@@ -218,7 +219,7 @@ fn write_playlists(dest: &Path, playlists: &[Playlist], all_tracks: &[Track], ma
             let rel_native = rel.replace('/', std::path::MAIN_SEPARATOR_STR);
             lines.push(format!("..{}{}", std::path::MAIN_SEPARATOR, rel_native));
         }
-        if lines.len() == 1 {
+        if lines.len() == 2 {
             continue;
         }
         let name = sanitize_component(&pl.name, &format!("Playlist {}", pl.id));
@@ -538,9 +539,13 @@ mod tests {
         assert_eq!(write_playlists(&dir, &playlists, &[a, b], &manifest), 1);
         let text = std::fs::read_to_string(dir.join("Playlists").join("Road_Trip.m3u8")).unwrap();
         let sep = std::path::MAIN_SEPARATOR;
-        assert!(text.starts_with("#EXTM3U\n#EXTINF:200,Muse - One\n"));
+        assert!(text.starts_with("#EXTM3U\n#PLAYLIST:Road/Trip\n#EXTINF:200,Muse - One\n"));
         assert!(text.contains(&format!("..{sep}Muse{sep}Absolution{sep}01 - One.mp3")));
         assert!(!text.contains("Two"));
+        // Adding the backup's folder to a player reads it back under its own name
+        let read = crate::protocol::upload::read_playlist(&dir.join("Playlists").join("Road_Trip.m3u8")).unwrap();
+        assert_eq!(read.name, "Road/Trip");
+        assert_eq!(read.entries, vec![Some(dir.join("Muse").join("Absolution").join("01 - One.mp3"))]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

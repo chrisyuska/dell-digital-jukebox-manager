@@ -24,7 +24,11 @@ import {
   visibleWindow,
   formatTimeLeft,
   markDuplicateSongs,
+  markExistingPlaylists,
+  playlistSongKeys,
+  trackIdsForSongKeys,
   type BackupStatus,
+  type FoundPlaylist,
   type FoundSong,
   type UploadStatus,
   type LibraryGroupKey,
@@ -1552,6 +1556,10 @@ let uploadStatus: UploadStatus | null = null;
 let uploadPollTimer: ReturnType<typeof setInterval> | null = null;
 /** Songs picked so far in the Add Songs dialog, and what was left out */
 let pickedSongs: FoundSong[] = [];
+/** Playlist files picked (or found in folders picked) in the Add Songs dialog */
+let pickedPlaylists: FoundPlaylist[] = [];
+/** Playlists to make once the songs being added are on the player: their songs by song key */
+let pendingPlaylists: { name: string; keys: string[] }[] = [];
 let pickedLeftOut = { otherAudio: 0, otherKinds: [] as string[], tooBig: 0 };
 let scanningSongs = false;
 
@@ -1564,6 +1572,21 @@ function songsToAdd(): FoundSong[] {
   return markDuplicateSongs(pickedSongs, currentTracks)
     .filter(p => !(skip && p.duplicate))
     .map(p => p.song);
+}
+
+/** The picked playlists that will be made: ones whose name the player doesn't have, with songs */
+function playlistsToAdd(): FoundPlaylist[] {
+  return markExistingPlaylists(pickedPlaylists, currentPlaylists)
+    .filter(p => !p.exists && p.playlist.songs.length > 0)
+    .map(p => p.playlist);
+}
+
+/** "12 songs and 2 playlists" */
+function songsAndPlaylists(songs: number, playlists: number): string {
+  const parts = [];
+  if (songs > 0 || playlists === 0) parts.push(plural(songs, 'song'));
+  if (playlists > 0) parts.push(plural(playlists, 'playlist'));
+  return parts.join(' and ');
 }
 
 function openAddSongsDialog() {
@@ -1584,6 +1607,7 @@ function openAddSongsDialog() {
     return;
   }
   pickedSongs = [];
+  pickedPlaylists = [];
   pickedLeftOut = { otherAudio: 0, otherKinds: [], tooBig: 0 };
   const title = document.getElementById('add-songs-title');
   if (title) title.textContent = isHardwareActive() ? 'Add songs to your Dell DJ' : 'Add songs to the simulated Dell DJ';
@@ -1607,6 +1631,8 @@ async function addPickedPaths(paths: string[]) {
     const result = await bridge.scanSongs(paths);
     const known = new Set(pickedSongs.map(s => s.path));
     pickedSongs.push(...result.songs.filter(s => !known.has(s.path)));
+    const knownPlaylists = new Set(pickedPlaylists.map(p => p.path));
+    pickedPlaylists.push(...result.playlists.filter(p => !knownPlaylists.has(p.path)));
     pickedLeftOut.otherAudio += result.other_audio;
     pickedLeftOut.tooBig += result.too_big;
     for (const kind of result.other_kinds) {
@@ -1633,19 +1659,34 @@ function renderAddSongs() {
   const toAdd = songsToAdd();
   const bytes = toAdd.reduce((sum, s) => sum + s.size, 0);
   const duplicates = marked.filter(m => m.duplicate).length;
+  const markedPlaylists = markExistingPlaylists(pickedPlaylists, currentPlaylists);
+  const playlists = playlistsToAdd();
+  const nothingPicked = pickedSongs.length === 0 && pickedPlaylists.length === 0;
 
   if (scanningSongs) {
     count.textContent = 'Looking for songs…';
-  } else if (pickedSongs.length === 0) {
-    count.textContent = pickedLeftOut.otherAudio > 0 ? 'No songs the Dell DJ can play were found' : 'No songs chosen yet';
+  } else if (pickedSongs.length === 0 && playlists.length === 0) {
+    count.textContent = pickedLeftOut.otherAudio > 0 || pickedPlaylists.length > 0
+      ? 'No songs the Dell DJ can play were found'
+      : 'No songs chosen yet';
   } else {
-    count.textContent = `${plural(toAdd.length, 'song')} to add, ${formatBytes(bytes)}`;
+    count.textContent = `${songsAndPlaylists(toAdd.length, playlists.length)} to add, ${formatBytes(bytes)}`;
   }
-  clear.hidden = pickedSongs.length === 0 || scanningSongs;
+  clear.hidden = nothingPicked || scanningSongs;
 
-  list.hidden = pickedSongs.length === 0;
+  list.hidden = nothingPicked;
+  const playlistItems = markedPlaylists.map(({ playlist, exists }) => {
+    const n = playlist.songs.length;
+    const tag = exists ? 'playlist already on the player, skipped'
+      : n === 0 ? 'playlist with no songs found, skipped'
+      : `playlist of ${plural(n, 'song')}`;
+    return `<li class="${exists || n === 0 ? 'skipped' : ''}" title="${escapeHtml(playlist.path)}">
+      <span>${escapeHtml(playlist.name)}</span>
+      <span class="add-songs-tag">${escapeHtml(tag)}</span>
+    </li>`;
+  }).join('');
   const shown = marked.slice(0, ADD_SONGS_LIST_MAX);
-  list.innerHTML = shown.map(({ song, duplicate }) => {
+  list.innerHTML = playlistItems + shown.map(({ song, duplicate }) => {
     const tag = duplicate ? (skip ? 'already on the player, skipped' : 'already on the player') : formatBytes(song.size);
     return `<li class="${duplicate && skip ? 'skipped' : ''}" title="${escapeHtml(song.path)}">
       <span>${escapeHtml(song.artist)} – ${escapeHtml(song.title)}</span>
@@ -1658,6 +1699,14 @@ function renderAddSongs() {
   const lines: string[] = [];
   if (duplicates > 0) {
     lines.push(`${plural(duplicates, 'song')} ${duplicates === 1 ? 'is' : 'are'} already on the player${skip ? ' and will be skipped' : ''}.`);
+  }
+  const playlistsOnPlayer = markedPlaylists.filter(p => p.exists).length;
+  if (playlistsOnPlayer > 0) {
+    lines.push(`${plural(playlistsOnPlayer, 'playlist')} with ${playlistsOnPlayer === 1 ? 'that name is' : 'those names are'} already on the player and will be skipped.`);
+  }
+  const missingFromPlaylists = playlists.reduce((sum, p) => sum + p.missing, 0);
+  if (missingFromPlaylists > 0) {
+    lines.push(`${plural(missingFromPlaylists, 'song')} listed in playlists couldn't be found or can't be played, and will be left out of them.`);
   }
   if (pickedLeftOut.otherAudio > 0) {
     const kinds = pickedLeftOut.otherKinds.join(', ');
@@ -1674,8 +1723,9 @@ function renderAddSongs() {
   notes.hidden = lines.length === 0;
   notes.innerHTML = lines.map(l => (l.startsWith('<span') ? l : escapeHtml(l))).join('<br />');
 
-  start.disabled = scanningSongs || toAdd.length === 0 || tooFull;
-  start.textContent = toAdd.length > 0 ? `Add ${plural(toAdd.length, 'song')}` : 'Add songs';
+  const nothingToAdd = toAdd.length === 0 && playlists.length === 0;
+  start.disabled = scanningSongs || nothingToAdd || tooFull;
+  start.textContent = nothingToAdd ? 'Add songs' : `Add ${songsAndPlaylists(toAdd.length, playlists.length)}`;
 }
 
 async function startUpload(paths: string[]) {
@@ -1699,6 +1749,7 @@ function setupAddSongsDialog() {
   document.getElementById('add-songs-skip-dupes')?.addEventListener('change', renderAddSongs);
   document.getElementById('add-songs-clear')?.addEventListener('click', () => {
     pickedSongs = [];
+    pickedPlaylists = [];
     pickedLeftOut = { otherAudio: 0, otherKinds: [], tooBig: 0 };
     renderAddSongs();
   });
@@ -1716,9 +1767,53 @@ function setupAddSongsDialog() {
 
   document.getElementById('add-songs-start')?.addEventListener('click', async () => {
     const paths = songsToAdd().map(s => s.path);
-    if (paths.length === 0) return;
-    if (await startUpload(paths)) closeAddSongsDialog();
+    const playlists = playlistsToAdd();
+    if (paths.length === 0 && playlists.length === 0) return;
+    // Songs already on the player are found by their key too, so a playlist can use them
+    pendingPlaylists = playlists.map(p => ({ name: p.name.trim(), keys: playlistSongKeys(p, pickedSongs) }));
+    if (paths.length > 0) {
+      if (await startUpload(paths)) closeAddSongsDialog();
+      else pendingPlaylists = [];
+      return;
+    }
+    closeAddSongsDialog();
+    const made = await createPendingPlaylists();
+    reportPlaylistsMade(made, made.created > 0
+      ? `Added ${plural(made.created, 'playlist')} to ${isHardwareActive() ? 'your Dell DJ' : 'the simulated player'}.`
+      : null);
   });
+}
+
+/** Make the playlists picked with the songs just added, from the songs now on the player */
+async function createPendingPlaylists(): Promise<{ created: number; problems: string[] }> {
+  const pending = pendingPlaylists;
+  pendingPlaylists = [];
+  let created = 0;
+  const problems: string[] = [];
+  for (const pl of pending) {
+    const { ids, missing } = trackIdsForSongKeys(pl.keys, currentTracks);
+    if (ids.length === 0) {
+      problems.push(`The playlist "${pl.name}" wasn't made: none of its songs are on the player.`);
+      continue;
+    }
+    try {
+      await afterCurrentSong(bridge.createPlaylist(pl.name, ids));
+      created++;
+      if (missing > 0) {
+        problems.push(`The playlist "${pl.name}" is missing ${plural(missing, 'song')} that couldn't be added.`);
+      }
+    } catch (err) {
+      problems.push(`The playlist "${pl.name}" wasn't made: ${err}`);
+    }
+  }
+  if (pending.length > 0) await refreshPlaylists();
+  return { created, problems };
+}
+
+/** Say how making playlists went, after `success` (if any) */
+function reportPlaylistsMade(made: { problems: string[] }, success: string | null) {
+  if (success) showToast(success, 'success', 4000);
+  if (made.problems.length > 0) showToast(made.problems.join(' '), 'error', 10000);
 }
 
 function startUploadPolling() {
@@ -1771,7 +1866,8 @@ async function finishUpload(u: UploadStatus) {
 
   const where = u.simulated ? 'the simulated player' : 'your Dell DJ';
   if (u.failed.length === 0 && !u.cancelled && !u.stopped_reason) {
-    showToast(`Added ${plural(u.sent, 'song')} to ${where}.`, 'success', 4000);
+    const made = await createPendingPlaylists();
+    reportPlaylistsMade(made, `Added ${songsAndPlaylists(u.sent, made.created)} to ${where}.`);
     return;
   }
 
@@ -1793,7 +1889,10 @@ async function finishUpload(u: UploadStatus) {
     confirmClass: 'btn-primary',
     cancelLabel: 'Close',
   });
-  if (retry) await startUpload(u.retry_paths);
+  // Playlists wait for the songs being tried again; otherwise they're made with the songs added
+  if (retry && await startUpload(u.retry_paths)) return;
+  const made = await createPendingPlaylists();
+  reportPlaylistsMade(made, made.created > 0 ? `Added ${plural(made.created, 'playlist')} to ${where}.` : null);
 }
 
 /**

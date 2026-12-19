@@ -24,9 +24,21 @@ pub struct FoundSong {
     pub album: String,
 }
 
+/// A playlist file (.m3u or .m3u8) found in what was picked
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct FoundPlaylist {
+    pub path: String,
+    pub name: String,
+    /// Its songs that can be added, in order, as paths in `ScanResult::songs`
+    pub songs: Vec<String>,
+    /// Entries left out: missing files, songs the player can't play, web addresses
+    pub missing: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
 pub struct ScanResult {
     pub songs: Vec<FoundSong>,
+    pub playlists: Vec<FoundPlaylist>,
     /// Audio files the player can't play (FLAC, AAC…), and their kinds, e.g. ["FLAC"]
     pub other_audio: usize,
     pub other_kinds: Vec<String>,
@@ -94,15 +106,35 @@ pub fn cancel() {
 
 /// The songs in `paths` (files, and folders searched with their subfolders), in order: files as
 /// given, each folder's contents sorted by name
+///
+/// Playlist files are read too, and the songs they list are added even if they're outside what
+/// was picked, so each playlist can be made whole on the player.
 pub fn scan(paths: &[String]) -> ScanResult {
-    let mut files = Vec::new();
+    let mut found = Vec::new();
     for path in paths {
-        collect_files(Path::new(path), &mut files);
+        collect_files(Path::new(path), &mut found);
     }
+    let (playlist_files, mut files): (Vec<PathBuf>, Vec<PathBuf>) = found.into_iter().partition(|f| is_playlist_file(f));
+
+    let mut playlists = Vec::new();
+    let mut seen_playlists = std::collections::HashSet::new();
+    for file in playlist_files {
+        if !seen_playlists.insert(path_key(&file)) {
+            continue;
+        }
+        match read_playlist(&file) {
+            Ok(playlist) => {
+                files.extend(playlist.entries.iter().flatten().filter(|e| e.is_file()).cloned());
+                playlists.push((file, playlist));
+            }
+            Err(e) => log_debug(format!("add songs: couldn't read the playlist {}: {}", file.display(), e)),
+        }
+    }
+
     let mut result = ScanResult::default();
     let mut seen = std::collections::HashSet::new();
     for file in files {
-        if !seen.insert(file.clone()) {
+        if !seen.insert(path_key(&file)) {
             continue;
         }
         let Some(codec) = Codec::from_path(&file) else {
@@ -132,6 +164,26 @@ pub fn scan(paths: &[String]) -> ScanResult {
             album: details.album,
         });
     }
+
+    // Each playlist's entries that turned out to be songs to add, by the path the song is listed under
+    let song_paths: std::collections::HashMap<String, &str> =
+        result.songs.iter().map(|s| (path_key(Path::new(&s.path)), s.path.as_str())).collect();
+    for (file, playlist) in playlists {
+        let mut songs: Vec<String> = Vec::new();
+        let mut missing = 0;
+        for entry in &playlist.entries {
+            match entry.as_ref().and_then(|e| song_paths.get(&path_key(e))) {
+                // A song listed twice is added to the player's playlist once
+                Some(path) => {
+                    if !songs.iter().any(|s| s == path) {
+                        songs.push(path.to_string());
+                    }
+                }
+                None => missing += 1,
+            }
+        }
+        result.playlists.push(FoundPlaylist { path: file.display().to_string(), name: playlist.name, songs, missing });
+    }
     result
 }
 
@@ -159,6 +211,132 @@ fn collect_files(path: &Path, out: &mut Vec<PathBuf>) {
         for child in children {
             collect_files(&child, out);
         }
+    }
+}
+
+// ---------- Playlist files ----------
+
+fn is_playlist_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("m3u") || e.eq_ignore_ascii_case("m3u8"))
+}
+
+/// A playlist file as read: its name, and each entry's file (None for one that can't be a file
+/// on this computer, such as a web address)
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlaylistFile {
+    pub name: String,
+    pub entries: Vec<Option<PathBuf>>,
+}
+
+/// Playlist files are small; anything far bigger isn't one
+const PLAYLIST_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Read an M3U or M3U8 playlist. Its name is the `#PLAYLIST:` line if it has one (backups
+/// write one, as file names can't hold every character), or else the file's name.
+pub fn read_playlist(path: &Path) -> Result<PlaylistFile, String> {
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > PLAYLIST_MAX_BYTES {
+        return Err("it's too big to be a playlist".to_string());
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let text = decode_playlist_text(&bytes);
+    let base = path.parent().unwrap_or(Path::new(""));
+    let mut name = None;
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(directive) = line.strip_prefix("#PLAYLIST:") {
+            name = Some(directive.trim().to_string()).filter(|n| !n.is_empty());
+        } else if !line.is_empty() && !line.starts_with('#') {
+            entries.push(playlist_entry_path(base, line));
+        }
+    }
+    let name = name.unwrap_or_else(|| path.file_stem().map(|s| s.to_string_lossy().trim().to_string()).unwrap_or_default());
+    Ok(PlaylistFile { name, entries })
+}
+
+/// M3U8 files are UTF-8; older M3U files are often in the Windows code page, read here as
+/// Latin-1, which matches it for nearly every letter
+fn decode_playlist_text(bytes: &[u8]) -> String {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_string(),
+        Err(_) => bytes.iter().map(|&b| b as char).collect(),
+    }
+}
+
+/// The file a playlist line points to: a path relative to the playlist, an absolute path, or a
+/// file:// URL
+fn playlist_entry_path(base: &Path, line: &str) -> Option<PathBuf> {
+    let text = if line.len() > 7 && line[..7].eq_ignore_ascii_case("file://") {
+        file_url_path(&line[7..])
+    } else if line.contains("://") {
+        return None;
+    } else {
+        line.to_string()
+    };
+    // Playlists made on Windows use backslashes
+    let text = if cfg!(windows) { text } else { text.replace('\\', "/") };
+    let path = Path::new(&text);
+    Some(normalize(&if path.is_absolute() { path.to_path_buf() } else { base.join(path) }))
+}
+
+/// The path in a file URL, after "file://": "localhost/..." or "/C:/..." or "/home/..."
+fn file_url_path(rest: &str) -> String {
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    let path = String::from_utf8_lossy(&out).into_owned();
+    // "/C:/Music" is "C:/Music" on Windows
+    let drive = path.as_bytes();
+    if cfg!(windows) && drive.len() >= 3 && drive[0] == b'/' && drive[1].is_ascii_alphabetic() && drive[2] == b':' {
+        return path[1..].to_string();
+    }
+    path
+}
+
+/// A path with its "." and ".." parts worked out, without looking at the disk
+fn normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => out.push(".."),
+            },
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// What two paths to the same file have in common: Windows paths ignore case
+fn path_key(path: &Path) -> String {
+    let text = normalize(path).display().to_string();
+    if cfg!(windows) {
+        text.to_lowercase()
+    } else {
+        text
     }
 }
 
@@ -533,6 +711,62 @@ mod tests {
         assert_eq!(result.songs[0].artist, "Unknown Artist");
         assert_eq!(result.other_audio, 1);
         assert_eq!(result.other_kinds, vec!["FLAC"]);
+    }
+
+    #[test]
+    fn scans_playlists_with_their_songs() {
+        let dir = TempDir::new("playlists");
+        let album = dir.0.join("Music").join("Band").join("Album");
+        std::fs::create_dir_all(&album).unwrap();
+        std::fs::write(album.join("01 - First.mp3"), mp3_bytes()).unwrap();
+        std::fs::write(album.join("02 - Second.mp3"), mp3_bytes()).unwrap();
+        std::fs::write(album.join("03 - Third.flac"), b"fLaC").unwrap();
+        // A song outside the folder picked, which only the playlist lists
+        let elsewhere = dir.0.join("Elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("Outside.mp3"), mp3_bytes()).unwrap();
+
+        let lists = dir.0.join("Music").join("Playlists");
+        std::fs::create_dir_all(&lists).unwrap();
+        let outside = elsewhere.join("Outside.mp3");
+        let text = format!(
+            "\u{FEFF}#EXTM3U\n#PLAYLIST:Road/Trip\n#EXTINF:1,Band - Second\n../Band/Album/02 - Second.mp3\r\n\
+             ..\\Band\\Album\\01 - First.mp3\n./../Band/Album/02 - Second.mp3\n../Band/Album/03 - Third.flac\n\
+             ../Band/Album/Gone.mp3\nhttp://radio.example/stream\n{}\n",
+            outside.display()
+        );
+        std::fs::write(lists.join("Road_Trip.m3u8"), text).unwrap();
+        // An older playlist in the Windows code page, named by its file: "Café" in Latin-1
+        std::fs::write(lists.join("Caf\u{e9}.M3U"), b"# Caf\xe9\n../Band/Album/01 - First.mp3\n").unwrap();
+
+        let result = scan(&[dir.0.join("Music").display().to_string()]);
+        let titles: Vec<&str> = result.songs.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, vec!["First", "Second", "Outside"]);
+        assert_eq!(result.other_audio, 1);
+
+        let path_of = |title: &str| result.songs.iter().find(|s| s.title == title).unwrap().path.clone();
+        assert_eq!(result.playlists.len(), 2);
+        let cafe = &result.playlists[0];
+        assert_eq!((cafe.name.as_str(), cafe.songs.clone(), cafe.missing), ("Café", vec![path_of("First")], 0));
+        let road = &result.playlists[1];
+        assert_eq!(road.name, "Road/Trip");
+        // Second is listed twice but kept once; the FLAC, the missing file and the web address are left out
+        assert_eq!(road.songs, vec![path_of("Second"), path_of("First"), path_of("Outside")]);
+        assert_eq!(road.missing, 3);
+    }
+
+    #[test]
+    fn reads_file_urls_in_playlists() {
+        let base = Path::new("/music/lists");
+        if cfg!(windows) {
+            assert_eq!(playlist_entry_path(base, "file:///C:/My%20Music/a.mp3"), Some(PathBuf::from("C:/My Music/a.mp3")));
+        } else {
+            assert_eq!(playlist_entry_path(base, "file:///home/me/My%20Music/a.mp3"), Some(PathBuf::from("/home/me/My Music/a.mp3")));
+            assert_eq!(playlist_entry_path(base, "file://localhost/x/b%C3%A9.mp3"), Some(PathBuf::from("/x/bé.mp3")));
+            assert_eq!(playlist_entry_path(base, "../a/./b.mp3"), Some(PathBuf::from("/music/a/b.mp3")));
+        }
+        assert_eq!(playlist_entry_path(base, "https://example.com/a.mp3"), None);
+        assert_eq!(file_url_path("/a%2"), "/a%2");
     }
 
     #[test]

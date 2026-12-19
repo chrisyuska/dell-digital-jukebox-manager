@@ -23,6 +23,9 @@ import {
   formatTimeLeft,
   songKey,
   markDuplicateSongs,
+  markExistingPlaylists,
+  playlistSongKeys,
+  trackIdsForSongKeys,
 } from '../../dist-test/utils.js';
 
 test('formatDuration formats seconds correctly', () => {
@@ -373,4 +376,22 @@ test('markDuplicateSongs flags songs on the player and songs picked twice', () =
     ['c/b.mp3', true],
   ]);
   assert.deepEqual(markDuplicateSongs([], onPlayer), []);
+});
+
+test('markExistingPlaylists flags names the player has and names picked twice', () => {
+  const picked = [{ name: 'Road Trip ' }, { name: 'Gym' }, { name: 'Gym' }, { name: 'road trip' }];
+  assert.deepEqual(markExistingPlaylists(picked, [{ name: 'Road Trip' }]).map(m => m.exists), [true, false, true, false]);
+});
+
+test('playlistSongKeys and trackIdsForSongKeys find a playlist\'s songs on the player in order', () => {
+  const picked = [
+    { path: 'a.mp3', size: 1, artist: 'Muse', album: 'Absolution', title: 'Hysteria' },
+    { path: 'b.mp3', size: 1, artist: 'Muse', album: 'Absolution', title: 'Time Is Running Out' },
+    { path: 'c.mp3', size: 1, artist: 'Muse', album: 'Absolution', title: 'Failed To Send' },
+  ];
+  const keys = playlistSongKeys({ path: 'p.m3u8', name: 'P', songs: ['b.mp3', 'gone.mp3', 'a.mp3', 'c.mp3'], missing: 0 }, picked);
+  assert.equal(keys.length, 3);
+  const track = (id, title) => ({ id, title, artist: 'muse', album: 'Absolution' });
+  const tracks = [track(7, 'Hysteria'), track(9, 'Time Is Running Out'), track(12, 'Hysteria')];
+  assert.deepEqual(trackIdsForSongKeys([...keys, keys[0]], tracks), { ids: [9, 7], missing: 1 });
 });
