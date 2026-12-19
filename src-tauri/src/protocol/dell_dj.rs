@@ -231,6 +231,11 @@ impl DjManager {
         found
     }
 
+    /// Whether the last connection check couldn't reach USB devices at all (libusb failed)
+    pub fn usb_unreachable() -> bool {
+        LAST_CHECK_ERROR.lock().unwrap().is_some()
+    }
+
     /// Checks whether a supported player is connected via USB
     pub fn is_hardware_connected() -> bool {
         Self::connected_device().is_some()

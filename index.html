@@ -390,6 +390,7 @@
             <div class="guide-section" data-os="linux">
               <h4>Linux</h4>
               <p>Install libnjb and allow your user to reach the player without <code>sudo</code>. On other distributions, install the libnjb library (<code>libnjb.so.5</code>) from your package manager or build libnjb 2.2.7 from source.</p>
+              <p>The app needs to reach USB devices through <code>/dev/bus/usb</code>. WSL and most containers don't have it, so the player can't be found there: in WSL, use the Windows version of the app instead.</p>
               <div class="code-box">
                 <pre id="udev-code-block">Loading…</pre>
                 <button type="button" class="btn btn-secondary btn-xs btn-copy" id="btn-copy-udev">Copy</button>

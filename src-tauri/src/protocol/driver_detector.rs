@@ -56,9 +56,26 @@ pub fn pnputil_lists_our_driver(enum_drivers_output: &str) -> bool {
     })
 }
 
-/// Linux: libnjb installed? player plugged in? can this user open it?
-pub fn linux_verdict(tools: bool, device: Option<&str>, can_open: Option<bool>) -> DriverStatus {
+/// Whether this system lets the app reach USB devices at all
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UsbAccess {
+    Ok,
+    /// libusb failed; `usbfs` is whether /dev/bus/usb exists (WSL and containers often lack it)
+    Unreachable { usbfs: bool },
+}
+
+/// Linux: USB reachable? libnjb installed? player plugged in? can this user open it?
+pub fn linux_verdict(usb: UsbAccess, tools: bool, device: Option<&str>, can_open: Option<bool>) -> DriverStatus {
     let present = device.is_some();
+    // Nothing else can help until this is fixed
+    if let UsbAccess::Unreachable { usbfs } = usb {
+        let message = if usbfs {
+            "This system can't reach USB devices, so the Dell DJ can't be found. Logs / Diagnostics shows the error."
+        } else {
+            "This system can't reach USB devices (there's no /dev/bus/usb), so the Dell DJ can't be found. In WSL, use the Windows version of the app instead."
+        };
+        return status("linux", tools, present, true, message);
+    }
     if !tools {
         return status(
             "linux",
@@ -200,8 +217,13 @@ impl DriverDetector {
         #[cfg(target_os = "linux")]
         {
             let device = DjManager::connected_device();
+            let usb = if DjManager::usb_unreachable() {
+                UsbAccess::Unreachable { usbfs: std::path::Path::new("/dev/bus/usb").exists() }
+            } else {
+                UsbAccess::Ok
+            };
             let can_open = device.as_ref().and_then(|d| DjManager::can_open_device(d).ok());
-            linux_verdict(DjManager::libnjb_available(), device.map(|d| d.name), can_open)
+            linux_verdict(usb, DjManager::libnjb_available(), device.map(|d| d.name), can_open)
         }
 
         #[cfg(not(any(target_os = "windows", target_os = "linux")))]
@@ -352,12 +374,23 @@ mod tests {
 
     #[test]
     fn linux_verdict_covers_tools_access_and_presence() {
-        assert!(linux_verdict(false, None, None).needs_action);
-        let denied = linux_verdict(true, Some("Dell Digital Jukebox"), Some(false));
+        let ok = UsbAccess::Ok;
+        assert!(linux_verdict(ok, false, None, None).needs_action);
+        let denied = linux_verdict(ok, true, Some("Dell Digital Jukebox"), Some(false));
         assert!(denied.needs_action && denied.message.contains("udev"));
-        assert!(!linux_verdict(true, Some("Dell Digital Jukebox"), Some(true)).needs_action);
-        let waiting = linux_verdict(true, None, None);
+        assert!(!linux_verdict(ok, true, Some("Dell Digital Jukebox"), Some(true)).needs_action);
+        let waiting = linux_verdict(ok, true, None, None);
         assert!(!waiting.needs_action && !waiting.device_present);
+    }
+
+    #[test]
+    fn linux_verdict_reports_unreachable_usb_first() {
+        // Even with libnjb missing too: installing it wouldn't help yet
+        let wsl = linux_verdict(UsbAccess::Unreachable { usbfs: false }, false, None, None);
+        assert!(wsl.needs_action && !wsl.device_present);
+        assert!(wsl.message.contains("/dev/bus/usb") && wsl.message.contains("WSL"), "{}", wsl.message);
+        let other = linux_verdict(UsbAccess::Unreachable { usbfs: true }, true, None, None);
+        assert!(other.needs_action && other.message.contains("Logs / Diagnostics"), "{}", other.message);
     }
 
     #[test]
