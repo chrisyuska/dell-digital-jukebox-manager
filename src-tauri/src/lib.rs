@@ -80,6 +80,7 @@ pub fn run() {
             check_driver_status,
             install_system_driver,
             get_app_version,
+            open_releases_page,
             get_debug_info,
             get_track_audio,
             get_track_audio_progress,

@@ -241,6 +241,15 @@ pub fn open_folder(app: tauri::AppHandle, path: String) -> Result<(), String> {
     app.opener().open_path(path, None::<String>).map_err(|e| e.to_string())
 }
 
+/// Where new versions are published
+const RELEASES_PAGE: &str = "https://github.com/chrisyuska/dell-digital-jukebox-manager/releases/latest";
+
+/// Open the page for the latest release in the web browser
+#[tauri::command]
+pub fn open_releases_page(app: tauri::AppHandle) -> Result<(), String> {
+    app.opener().open_url(RELEASES_PAGE, None::<String>).map_err(|e| e.to_string())
+}
+
 // ---------- Add songs from the computer to the player ----------
 
 /// The system's file picker, for choosing songs; resolves to the files chosen (none if cancelled)

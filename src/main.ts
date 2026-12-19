@@ -25,6 +25,7 @@ import {
   formatTimeLeft,
   markDuplicateSongs,
   markExistingPlaylists,
+  isNewerVersion,
   playlistSongKeys,
   trackIdsForSongKeys,
   type BackupStatus,
@@ -108,6 +109,115 @@ async function afterCurrentSong<T>(command: Promise<T>): Promise<T> {
   }
 }
 
+// ---------- Update check ----------
+const LATEST_RELEASE_API = 'https://api.github.com/repos/chrisyuska/dell-digital-jukebox-manager/releases/latest';
+const UPDATE_CHECK_KEY = 'checkForUpdates';
+let appVersion = '';
+
+function updateChecksOn(): boolean {
+  return localStorage.getItem(UPDATE_CHECK_KEY) !== 'off';
+}
+
+/**
+ * Ask GitHub for the latest release and show the update banner if it's newer. At startup
+ * (`fromUser` false) nothing is said unless there's an update; asked for, it always answers.
+ */
+async function checkForUpdate(fromUser: boolean) {
+  let tag = '';
+  try {
+    const response = await fetch(LATEST_RELEASE_API, {
+      headers: { Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+    tag = String((await response.json()).tag_name ?? '');
+  } catch (err) {
+    console.warn('Update check failed:', err);
+    if (fromUser) showToast("Couldn't check for updates. Are you online?", 'error');
+    return;
+  }
+  if (!isNewerVersion(tag, appVersion)) {
+    if (fromUser) showToast(`You have the latest version (v${appVersion}).`, 'success', 4000);
+    return;
+  }
+  const msg = document.getElementById('update-msg');
+  if (msg) msg.textContent = `Version ${tag.replace(/^v/, '')} is out (you have ${appVersion}).`;
+  const banner = document.getElementById('update-banner');
+  if (banner) banner.style.display = 'flex';
+  const settings = document.getElementById('settings-modal');
+  if (fromUser && settings) settings.style.display = 'none';
+}
+
+function setupUpdateCheck() {
+  const toggles = document.querySelectorAll<HTMLInputElement>('.update-check-toggle');
+  toggles.forEach(toggle => {
+    toggle.checked = updateChecksOn();
+    toggle.addEventListener('change', () => {
+      localStorage.setItem(UPDATE_CHECK_KEY, toggle.checked ? 'on' : 'off');
+      toggles.forEach(other => (other.checked = toggle.checked));
+    });
+  });
+  document.getElementById('btn-update-download')?.addEventListener('click', () => {
+    bridge.openReleasesPage().catch(err => showToast(`Couldn't open the web browser: ${err}`, 'error'));
+  });
+  document.getElementById('btn-update-dismiss')?.addEventListener('click', () => {
+    const banner = document.getElementById('update-banner');
+    if (banner) banner.style.display = 'none';
+  });
+  document.getElementById('btn-check-updates')?.addEventListener('click', () => checkForUpdate(true));
+}
+
+// ---------- Menu and Settings ----------
+
+/** The menu button at the top right, for Settings, the USB Setup Guide and Logs / Diagnostics */
+function setupAppMenu() {
+  const button = document.getElementById('btn-app-menu');
+  const list = document.getElementById('app-menu-list');
+  if (!button || !list) return;
+  const items = () => [...list.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+  const setOpen = (open: boolean, focus = false) => {
+    list.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+    if (open && focus) items()[0]?.focus();
+  };
+  button.addEventListener('click', () => setOpen(list.hidden, true));
+  // An item opens its screen with its own handler; the menu just closes
+  list.addEventListener('click', e => {
+    if ((e.target as HTMLElement).closest('[role="menuitem"]')) setOpen(false);
+  });
+  document.addEventListener('click', e => {
+    if (!list.hidden && !(e.target as HTMLElement).closest('.app-menu')) setOpen(false);
+  });
+  list.addEventListener('keydown', e => {
+    const all = items();
+    const at = all.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'Escape') {
+      setOpen(false);
+      button.focus();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      all[(at + step + all.length) % all.length]?.focus();
+    } else if (e.key === 'Tab') {
+      setOpen(false);
+    }
+  });
+
+  const settings = document.getElementById('settings-modal');
+  const closeSettings = () => {
+    if (settings) settings.style.display = 'none';
+  };
+  document.getElementById('btn-show-settings')?.addEventListener('click', () => {
+    if (!settings) return;
+    settings.style.display = 'flex';
+    settings.querySelector<HTMLElement>('input, button:not(.modal-close)')?.focus();
+  });
+  document.getElementById('btn-close-settings')?.addEventListener('click', closeSettings);
+  settings?.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeSettings();
+  });
+}
+
 async function init() {
   if (!bridge.available) {
     // Opened with "npm run dev" in a browser: there's no backend to talk to
@@ -117,9 +227,15 @@ async function init() {
     return;
   }
   setupEventListeners();
+  setupUpdateCheck();
+  setupAppMenu();
   bridge.getAppVersion().then(version => {
-    const el = document.getElementById('app-version');
-    if (el) el.textContent = `v${version}`;
+    appVersion = version;
+    for (const id of ['app-version', 'settings-version']) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = `v${version}`;
+    }
+    if (updateChecksOn()) checkForUpdate(false);
   }).catch(() => {});
   // Status returns quickly (device info is read in the background), so we know right away
   // whether hardware is attached and can show loading placeholders for everything read over USB.
@@ -713,7 +829,7 @@ function renderTracksRows() {
 
   if (filtered.length === 0) {
     const message = currentTracks.length === 0
-      ? (currentStatus?.tools_missing ? "Can't read the player: see the USB Setup Guide." : 'No tracks on the player.')
+      ? (currentStatus?.tools_missing ? "Can't read the player: see USB Setup Guide in the menu." : 'No tracks on the player.')
       : 'No tracks match.';
     tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; color: var(--text-muted); padding: 24px;">${message}</td></tr>`;
     return;
@@ -1599,7 +1715,7 @@ function openAddSongsDialog() {
     return;
   }
   if (currentStatus?.tools_missing) {
-    showToast("Can't reach the player: see the USB Setup Guide.", 'error');
+    showToast("Can't reach the player: see USB Setup Guide in the menu.", 'error');
     return;
   }
   if (tracksLoading) {

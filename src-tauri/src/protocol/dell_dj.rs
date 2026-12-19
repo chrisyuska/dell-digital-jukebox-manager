@@ -119,6 +119,40 @@ pub const TOOLS_MISSING: &str =
 
 /// What the last connection check found, so changes are logged once instead of on every poll
 static LAST_DEVICE: Lazy<Mutex<Option<Option<FoundDevice>>>> = Lazy::new(|| Mutex::new(None));
+/// The last connection-check error logged, so one that repeats on every poll is logged once
+static LAST_CHECK_ERROR: Lazy<Mutex<Option<String>>> = Lazy::new(|| Mutex::new(None));
+
+/// Whether `msg` should be logged: it's not the error logged last time (`last` is updated)
+fn is_new_check_error(last: &mut Option<String>, msg: &str) -> bool {
+    if last.as_deref() == Some(msg) {
+        return false;
+    }
+    *last = Some(msg.to_string());
+    true
+}
+
+/// What a failed USB check means for the user. libusb says only "Other error" when Linux has no
+/// /dev/bus/usb, as in WSL or a container without USB access; libnjb needs USB too, so a player
+/// that's plugged in can't be used.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+fn usb_unavailable_message(err: &str, usbfs_exists: bool) -> String {
+    let cause = if usbfs_exists {
+        String::new()
+    } else {
+        " because this system has no /dev/bus/usb (as in WSL, or a container without USB access)".to_string()
+    };
+    format!(
+        "device check: can't reach USB devices{} ({}). A Dell DJ plugged in won't be found until USB is available.",
+        cause, err
+    )
+}
+
+/// Log a connection-check error, unless it's the same as the last one
+fn log_check_error(msg: String) {
+    if is_new_check_error(&mut LAST_CHECK_ERROR.lock().unwrap(), &msg) {
+        log_debug(msg);
+    }
+}
 
 pub struct DjManager;
 
@@ -164,7 +198,11 @@ impl DjManager {
     /// The connected player, if any (logs when that changes)
     pub fn connected_device() -> Option<FoundDevice> {
         let found = match Self::find_device() {
-            Ok(found) => found,
+            Ok(found) => {
+                // A check that works again means the next error is news
+                *LAST_CHECK_ERROR.lock().unwrap() = None;
+                found
+            }
             Err(err) => {
                 // Without libusb, fall back to asking Windows directly
                 #[cfg(target_os = "windows")]
@@ -173,7 +211,7 @@ impl DjManager {
                 }
                 #[cfg(not(target_os = "windows"))]
                 {
-                    log_debug(format!("device check: {}", err));
+                    log_check_error(usb_unavailable_message(&err, Path::new("/dev/bus/usb").exists()));
                     None
                 }
             }
@@ -217,7 +255,10 @@ impl DjManager {
             instance.starts_with(&format!("USB\\VID_{:04X}&PID_{:04X}", v, p))
         });
         if found.is_none() {
-            log_debug(format!("device check ({}); Windows reports no Dell DJ either", libusb_error));
+            log_check_error(format!(
+                "device check: libusb can't list USB devices ({}), and Windows reports no Dell DJ either",
+                libusb_error
+            ));
         }
         found.map(|(v, p, name)| FoundDevice { vendor_id: *v, product_id: *p, name, bus: 0, address: 0 })
     }
@@ -1014,6 +1055,28 @@ impl DjManager {
 #[cfg(test)]
 mod tests {
     use crate::protocol::simulator::sim_lock;
+
+    #[test]
+    fn repeated_check_errors_are_logged_once() {
+        let mut last = None;
+        let e = "device check: libusb unavailable: Other error";
+        assert!(super::is_new_check_error(&mut last, e));
+        assert!(!super::is_new_check_error(&mut last, e));
+        assert!(super::is_new_check_error(&mut last, "device check: USB enumeration failed: Busy"));
+        assert!(super::is_new_check_error(&mut last, e));
+        // After a check that works, the same error is news again
+        last = None;
+        assert!(super::is_new_check_error(&mut last, e));
+    }
+
+    #[test]
+    fn usb_unavailable_message_says_why_and_what_it_means() {
+        let msg = super::usb_unavailable_message("libusb unavailable: Other error", false);
+        assert!(msg.contains("no /dev/bus/usb (as in WSL"), "{}", msg);
+        assert!(msg.contains("(libusb unavailable: Other error)"), "{}", msg);
+        assert!(msg.ends_with("won't be found until USB is available."), "{}", msg);
+        assert!(!super::usb_unavailable_message("x", true).contains("/dev/bus/usb"));
+    }
 
     use super::*;
 

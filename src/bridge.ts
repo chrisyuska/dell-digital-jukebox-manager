@@ -97,6 +97,11 @@ export class BackendBridge {
     return this.call('get_app_version');
   }
 
+  /** Open the latest release's page on GitHub in the web browser */
+  openReleasesPage(): Promise<void> {
+    return this.call('open_releases_page');
+  }
+
   getDebugInfo(): Promise<DebugInfo> {
     return this.call('get_debug_info');
   }

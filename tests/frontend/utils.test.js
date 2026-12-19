@@ -26,6 +26,7 @@ import {
   markExistingPlaylists,
   playlistSongKeys,
   trackIdsForSongKeys,
+  isNewerVersion,
 } from '../../dist-test/utils.js';
 
 test('formatDuration formats seconds correctly', () => {
@@ -394,4 +395,16 @@ test('playlistSongKeys and trackIdsForSongKeys find a playlist\'s songs on the p
   const track = (id, title) => ({ id, title, artist: 'muse', album: 'Absolution' });
   const tracks = [track(7, 'Hysteria'), track(9, 'Time Is Running Out'), track(12, 'Hysteria')];
   assert.deepEqual(trackIdsForSongKeys([...keys, keys[0]], tracks), { ids: [9, 7], missing: 1 });
+});
+
+test('isNewerVersion compares release tags with the running version', () => {
+  assert.equal(isNewerVersion('v0.9.0', '0.8.0'), true);
+  assert.equal(isNewerVersion('v0.10.0', '0.9.3'), true);
+  assert.equal(isNewerVersion('v1.0.0', '0.99.99'), true);
+  assert.equal(isNewerVersion('v0.8.0', '0.8.0'), false);
+  assert.equal(isNewerVersion('v0.7.9', '0.8.0'), false);
+  assert.equal(isNewerVersion('v0.8.0', '0.8.0-beta.1'), true);
+  assert.equal(isNewerVersion('v0.8.0-beta.2', '0.8.0'), false);
+  assert.equal(isNewerVersion('nightly', '0.8.0'), false);
+  assert.equal(isNewerVersion('v0.9.0', ''), false);
 });

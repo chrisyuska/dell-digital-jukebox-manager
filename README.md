@@ -45,7 +45,7 @@ sudo apt install ./Dell.Digital.Jukebox.Manager_*_amd64.deb
 ```
 
 The `.deb` package installs libnjb and a udev rule that lets you use the player without `sudo`.
-With the AppImage, install `libnjb5` and copy the rule from the app's **USB Setup Guide** yourself.
+With the AppImage, install `libnjb5` and copy the rule from **USB Setup Guide** in the app's menu yourself.
 
 ## Development
 
@@ -69,7 +69,7 @@ pwsh -File drivers\build-libwdi.ps1   # wdi-simple.exe -> drivers
 
 On Linux, `sudo apt install libnjb5`.
 
-Please include logs from the **Logs / Diagnostics** button in bug reports.
+Please include logs from **Logs / Diagnostics** in the app's menu in bug reports.
 
 ## License
 

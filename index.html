@@ -22,12 +22,23 @@
             <span class="pill-dot"></span>
             <span id="conn-text">Checking device...</span>
           </div>
-          <button class="btn btn-secondary btn-sm" id="btn-show-setup">
-            <svg class="svg-icon solid" viewBox="0 0 24 24" fill-rule="evenodd" aria-hidden="true"><path d="M19.4 10.3L21.9 10.7L21.9 13.3L19.4 13.7L18.4 16.1L19.9 18.1L18.1 19.9L16.1 18.4L13.7 19.4L13.3 21.9L10.7 21.9L10.3 19.4L7.9 18.4L5.9 19.9L4.1 18.1L5.6 16.1L4.6 13.7L2.1 13.3L2.1 10.7L4.6 10.3L5.6 7.9L4.1 5.9L5.9 4.1L7.9 5.6L10.3 4.6L10.7 2.1L13.3 2.1L13.7 4.6L16.1 5.6L18.1 4.1L19.9 5.9L18.4 7.9ZM15 12a3 3 0 1 0-6 0a3 3 0 1 0 6 0Z"/></svg> USB Setup Guide
-          </button>
-          <button class="btn btn-secondary btn-sm" id="btn-show-debug" style="margin-left: 6px;">
-            <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3h6v3H9zM9 11h6M9 15h6"/></svg> Logs / Diagnostics
-          </button>
+          <div class="app-menu">
+            <button type="button" class="btn btn-secondary btn-sm app-menu-button" id="btn-app-menu"
+                    aria-haspopup="menu" aria-expanded="false" aria-controls="app-menu-list" aria-label="Menu" title="Menu">
+              <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+            </button>
+            <div class="app-menu-list" id="app-menu-list" role="menu" aria-labelledby="btn-app-menu" hidden>
+              <button type="button" role="menuitem" id="btn-show-settings">
+                <svg class="svg-icon solid" viewBox="0 0 24 24" fill-rule="evenodd" aria-hidden="true"><path d="M19.4 10.3L21.9 10.7L21.9 13.3L19.4 13.7L18.4 16.1L19.9 18.1L18.1 19.9L16.1 18.4L13.7 19.4L13.3 21.9L10.7 21.9L10.3 19.4L7.9 18.4L5.9 19.9L4.1 18.1L5.6 16.1L4.6 13.7L2.1 13.3L2.1 10.7L4.6 10.3L5.6 7.9L4.1 5.9L5.9 4.1L7.9 5.6L10.3 4.6L10.7 2.1L13.3 2.1L13.7 4.6L16.1 5.6L18.1 4.1L19.9 5.9L18.4 7.9ZM15 12a3 3 0 1 0-6 0a3 3 0 1 0 6 0Z"/></svg> Settings
+              </button>
+              <button type="button" role="menuitem" id="btn-show-setup">
+                <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v14M8 6l4-4 4 4M7 11v2a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-2M12 16v3"/><circle cx="12" cy="20.5" r="1.5"/></svg> USB Setup Guide
+              </button>
+              <button type="button" role="menuitem" id="btn-show-debug">
+                <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3h6v3H9zM9 11h6M9 15h6"/></svg> Logs / Diagnostics
+              </button>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -43,6 +54,24 @@
         <div class="alert-actions">
           <button class="btn btn-primary btn-sm" id="btn-install-driver-banner">Install Driver</button>
           <button class="btn btn-secondary btn-xs" id="btn-dismiss-alert">Dismiss</button>
+        </div>
+      </div>
+
+      <!-- A newer version is on GitHub -->
+      <div class="driver-alert-banner update-banner" id="update-banner" style="display: none;">
+        <div class="alert-content">
+          <span class="alert-icon"><svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></span>
+          <div class="alert-text">
+            <strong id="update-title">Update available</strong>
+            <span id="update-msg"></span>
+          </div>
+        </div>
+        <div class="alert-actions">
+          <label class="backup-check update-check-label">
+            <input type="checkbox" class="update-check-toggle" checked /> Check at startup
+          </label>
+          <button class="btn btn-primary btn-sm" id="btn-update-download">Download</button>
+          <button class="btn btn-secondary btn-xs" id="btn-update-dismiss">Dismiss</button>
         </div>
       </div>
 
@@ -562,6 +591,28 @@
               <button type="button" class="btn btn-secondary" id="confirm-cancel">Cancel</button>
               <button type="button" class="btn btn-danger" id="confirm-ok">Delete</button>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings: one section per area, each a heading and its rows -->
+      <div class="modal-backdrop" id="settings-modal" style="display: none;">
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+          <div class="modal-header">
+            <h3 id="settings-title">Settings</h3>
+            <button type="button" class="modal-close" id="btn-close-settings" aria-label="Close">&times;</button>
+          </div>
+          <div class="modal-body">
+            <section class="settings-section">
+              <h4>Updates</h4>
+              <div class="settings-row">
+                <label class="backup-check">
+                  <input type="checkbox" class="update-check-toggle" checked /> Check for updates at startup
+                </label>
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-check-updates">Check Now</button>
+              </div>
+              <p class="settings-hint">Looks for a newer release on GitHub when the app opens. This is version <span id="settings-version">…</span>.</p>
+            </section>
           </div>
         </div>
       </div>

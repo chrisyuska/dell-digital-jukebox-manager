@@ -567,3 +567,22 @@ export function trackIdsForSongKeys(keys: string[], tracks: Track[]): { ids: num
   }
   return { ids, missing };
 }
+
+/** "v1.2.3" or "1.2.3-beta.1" -> [1, 2, 3] and whether it's a pre-release, or null */
+function parseVersion(text: string): { parts: number[]; pre: boolean } | null {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$/.exec(text.trim());
+  if (!match) return null;
+  return { parts: match.slice(1, 4).map(Number), pre: match[4] !== undefined };
+}
+
+/** Whether release `latest` is newer than the running version `current`; false if either can't be read */
+export function isNewerVersion(latest: string, current: string): boolean {
+  const a = parseVersion(latest);
+  const b = parseVersion(current);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) {
+    if (a.parts[i] !== b.parts[i]) return a.parts[i] > b.parts[i];
+  }
+  // 1.0.0 comes after 1.0.0-beta
+  return b.pre && !a.pre;
+}
