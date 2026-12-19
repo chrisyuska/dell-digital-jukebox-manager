@@ -1,11 +1,12 @@
 //! Copy songs off the Dell DJ into a folder on the computer, laid out as
-//! `Artist/Album/NN - Title.ext`, with the device's details written into MP3 tags.
+//! `Artist/Album/NN - Title.ext`, with the device's details written into each song's tags.
 //!
 //! A manifest in the destination (`.dell-dj-backup.json`) records which device tracks were
 //! copied where, so a stopped or interrupted copy picks up where it left off. File sizes can't be
 //! used for that: writing tags changes them.
 
 use crate::models::{Playlist, Track};
+use crate::protocol::audio_file;
 use crate::protocol::dell_dj::{log_debug, DjManager};
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
@@ -191,6 +192,19 @@ fn write_mp3_tags(path: &Path, track: &Track) -> Result<(), String> {
     tag.write_to_path(path, Version::Id3v23).map_err(|e| e.to_string())
 }
 
+/// The device's details for a song, as tags to write into a WMA or WAV file
+fn device_tags(track: &Track) -> audio_file::Tags {
+    let text = |value: &str| Some(value.trim().to_string()).filter(|v| !v.is_empty());
+    audio_file::Tags {
+        title: text(&track.title),
+        artist: text(&track.artist),
+        album: text(&track.album),
+        genre: text(&track.genre),
+        year: track.year,
+        track_nr: track.track_nr,
+    }
+}
+
 /// Move a file, falling back to copy + delete across drives
 fn move_file(from: &Path, to: &Path) -> Result<(), String> {
     if std::fs::rename(from, to).is_ok() {
@@ -354,15 +368,21 @@ fn run(mut to_copy: Vec<Track>, all_tracks: Vec<Track>, playlists: Vec<Playlist>
             Box::new(|pct| STATUS.lock().unwrap().current_percent = pct),
         )
         .and_then(|()| {
-            if track.codec.eq_ignore_ascii_case("WMA") && crate::protocol::wma::file_is_drm_protected(&tmp) {
-                log_debug(format!("backup: '{}' is copy-protected (DRM)", label));
-                STATUS.lock().unwrap().drm_protected += 1;
-            }
-            if track.codec.eq_ignore_ascii_case("MP3") {
-                if let Err(e) = write_mp3_tags(&tmp, track) {
-                    // The song itself is fine; keep it untagged rather than fail
-                    log_debug(format!("backup: couldn't tag '{}': {}", label, e));
+            let tagged = match track.codec.to_ascii_uppercase().as_str() {
+                "MP3" => write_mp3_tags(&tmp, track),
+                "WMA" if crate::protocol::wma::file_is_drm_protected(&tmp) => {
+                    // Changing a copy-protected file's header would break it
+                    log_debug(format!("backup: '{}' is copy-protected (DRM)", label));
+                    STATUS.lock().unwrap().drm_protected += 1;
+                    Ok(())
                 }
+                "WMA" => audio_file::write_wma_tags(&tmp, &device_tags(track)),
+                "WAV" => audio_file::write_wav_tags(&tmp, &device_tags(track)),
+                _ => Ok(()),
+            };
+            if let Err(e) = tagged {
+                // The song itself is fine; keep it untagged rather than fail
+                log_debug(format!("backup: couldn't tag '{}': {}", label, e));
             }
             let final_path = under(&dest, &rel);
             if let Some(parent) = final_path.parent() {

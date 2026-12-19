@@ -3,8 +3,8 @@
 //! audio itself: MP3 frames are counted (or read from a VBR header), and WAV and WMA lengths come
 //! from their headers.
 
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 
 /// File types the Dell DJ plays
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -437,6 +437,270 @@ fn asf_info(data: &[u8]) -> (Option<f64>, Tags) {
     (secs, tags)
 }
 
+// ---------- Writing tags (WMA and WAV; MP3 uses the id3 crate) ----------
+
+/// Replace the file at `path` with what `write` makes from it, by way of a file beside it, so a
+/// failure leaves the original as it was
+fn rewrite(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File, &mut BufWriter<std::fs::File>) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tagging");
+    let tmp = PathBuf::from(tmp);
+    let result = (|| {
+        let mut src = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut out = BufWriter::new(std::fs::File::create(&tmp).map_err(|e| e.to_string())?);
+        write(&mut src, &mut out)?;
+        out.flush().map_err(|e| e.to_string())
+    })();
+    match result {
+        Ok(()) => std::fs::rename(&tmp, path).map_err(|e| e.to_string()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+/// Copy `len` bytes from `at` in `src` to `out`
+fn copy_range(src: &mut std::fs::File, at: u64, len: u64, out: &mut impl Write) -> Result<(), String> {
+    src.seek(SeekFrom::Start(at)).map_err(|e| e.to_string())?;
+    let copied = std::io::copy(&mut src.take(len), out).map_err(|e| e.to_string())?;
+    if copied != len {
+        return Err("the file ended early".to_string());
+    }
+    Ok(())
+}
+
+/// Write `tags` into a WAV file's LIST/INFO chunk, keeping its other INFO entries and chunks.
+/// Fields that are None (or 0) are left as they were.
+pub fn write_wav_tags(path: &Path, tags: &Tags) -> Result<(), String> {
+    let ours: Vec<(&[u8; 4], String)> = [
+        (b"INAM", tags.title.clone()),
+        (b"IART", tags.artist.clone()),
+        (b"IPRD", tags.album.clone()),
+        (b"IGNR", tags.genre.clone()),
+        (b"ICRD", (tags.year > 0).then(|| tags.year.to_string())),
+        (b"ITRK", (tags.track_nr > 0).then(|| tags.track_nr.to_string())),
+    ]
+    .into_iter()
+    .filter_map(|(id, value)| Some((id, value?)))
+    .collect();
+
+    rewrite(path, |src, out| {
+        let file_len = src.metadata().map_err(|e| e.to_string())?.len();
+        let mut riff = [0u8; 12];
+        if src.read_exact(&mut riff).is_err() || &riff[..4] != b"RIFF" || &riff[8..] != b"WAVE" {
+            return Err("it doesn't look like a WAV file".to_string());
+        }
+        // Where each chunk to keep starts and its length, header included; and the old INFO entries
+        let mut chunks: Vec<(u64, u64)> = Vec::new();
+        let mut info: Vec<([u8; 4], Vec<u8>)> = Vec::new();
+        let mut pos = 12u64;
+        while pos + 8 <= file_len {
+            src.seek(SeekFrom::Start(pos)).map_err(|e| e.to_string())?;
+            let mut header = [0u8; 8];
+            src.read_exact(&mut header).map_err(|e| e.to_string())?;
+            let len = u32::from_le_bytes(header[4..].try_into().unwrap()) as u64;
+            if pos + 8 + len > file_len {
+                return Err("its chunks run past the end of the file".to_string());
+            }
+            let mut is_info = false;
+            if &header[..4] == b"LIST" && (4..=1024 * 1024).contains(&len) {
+                let mut list = vec![0u8; len as usize];
+                src.read_exact(&mut list).map_err(|e| e.to_string())?;
+                if list.starts_with(b"INFO") {
+                    is_info = true;
+                    let mut data = &list[4..];
+                    while data.len() >= 8 {
+                        let entry_len = u32::from_le_bytes(data[4..8].try_into().unwrap()) as usize;
+                        let Some(value) = data.get(8..8 + entry_len) else { break };
+                        info.push((data[..4].try_into().unwrap(), value.to_vec()));
+                        data = data.get(8 + entry_len + (entry_len & 1)..).unwrap_or(&[]);
+                    }
+                }
+            }
+            if !is_info {
+                chunks.push((pos, 8 + len));
+            }
+            pos += 8 + len + (len & 1);
+        }
+
+        info.retain(|(id, _)| !ours.iter().any(|(ours_id, _)| *ours_id == id));
+        info.extend(ours.iter().map(|(id, value)| (**id, format!("{}\0", value).into_bytes())));
+        let mut list = b"INFO".to_vec();
+        for (id, value) in &info {
+            list.extend_from_slice(id);
+            list.extend_from_slice(&(value.len() as u32).to_le_bytes());
+            list.extend_from_slice(value);
+            if value.len() % 2 == 1 {
+                list.push(0);
+            }
+        }
+
+        // Each chunk padded to an even length, then the new LIST chunk
+        let body: u64 = chunks.iter().map(|(_, len)| len + (len & 1)).sum();
+        let riff_len = 4 + body + 8 + list.len() as u64;
+        let riff_len = u32::try_from(riff_len).map_err(|_| "it's too big for a WAV file's tags".to_string())?;
+        let w = |out: &mut BufWriter<std::fs::File>, bytes: &[u8]| out.write_all(bytes).map_err(|e| e.to_string());
+        w(out, b"RIFF")?;
+        w(out, &riff_len.to_le_bytes())?;
+        w(out, b"WAVE")?;
+        for &(at, len) in &chunks {
+            copy_range(src, at, len, out)?;
+            if len % 2 == 1 {
+                w(out, &[0])?;
+            }
+        }
+        w(out, b"LIST")?;
+        w(out, &(list.len() as u32).to_le_bytes())?;
+        w(out, &list)
+    })
+}
+
+/// Text as ASF stores it: UTF-16LE ending in a 0
+fn utf16z(text: &str) -> Vec<u8> {
+    text.encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()).collect()
+}
+
+/// Write `tags` into a WMA file's header (the Content Description and Extended Content
+/// Description objects), keeping everything else. Fields that are None (or 0) are left as they
+/// were. Copy-protected files are refused: changing their header would break them.
+pub fn write_wma_tags(path: &Path, tags: &Tags) -> Result<(), String> {
+    rewrite(path, |src, out| {
+        let file_len = src.metadata().map_err(|e| e.to_string())?.len();
+        let mut start = [0u8; 30];
+        if src.read_exact(&mut start).is_err() || start[..16] != ASF_HEADER {
+            return Err("it doesn't look like a WMA file".to_string());
+        }
+        let header_len = u64::from_le_bytes(start[16..24].try_into().unwrap());
+        if header_len < 30 || header_len > file_len || header_len > 64 * 1024 * 1024 {
+            return Err("its header couldn't be read".to_string());
+        }
+        let mut header = start.to_vec();
+        header.resize(header_len as usize, 0);
+        src.read_exact(&mut header[30..]).map_err(|e| e.to_string())?;
+        if crate::protocol::wma::is_drm_protected(&header) {
+            return Err("it's copy-protected".to_string());
+        }
+
+        let le16 = |b: &[u8], at: usize| b.get(at..at + 2).map(|x| u16::from_le_bytes([x[0], x[1]]) as usize);
+        let mut objects: Vec<Vec<u8>> = Vec::new();
+        let mut pos = 30;
+        while pos + 24 <= header.len() {
+            let len = u64::from_le_bytes(header[pos + 16..pos + 24].try_into().unwrap()) as usize;
+            if len < 24 || pos + len > header.len() {
+                return Err("its header couldn't be read".to_string());
+            }
+            objects.push(header[pos..pos + len].to_vec());
+            pos += len;
+        }
+
+        // Content Description: title, author, copyright, description, rating
+        let mut fields: [Vec<u8>; 5] = Default::default();
+        if let Some(obj) = objects.iter().find(|o| o[..16] == ASF_CONTENT_DESCRIPTION) {
+            let mut at = 34;
+            for (i, field) in fields.iter_mut().enumerate() {
+                let n = le16(obj, 24 + i * 2).unwrap_or(0);
+                *field = obj.get(at..at + n).map(<[u8]>::to_vec).unwrap_or_default();
+                at += n;
+            }
+        }
+        if let Some(title) = &tags.title {
+            fields[0] = utf16z(title);
+        }
+        if let Some(artist) = &tags.artist {
+            fields[1] = utf16z(artist);
+        }
+        let mut description = Vec::new();
+        for field in &fields {
+            let n = u16::try_from(field.len()).map_err(|_| "a tag is too long".to_string())?;
+            description.extend_from_slice(&n.to_le_bytes());
+        }
+        description.extend(fields.concat());
+
+        // Extended Content Description: named values; (name, type, value)
+        let mut extended: Vec<(String, u16, Vec<u8>)> = Vec::new();
+        if let Some(obj) = objects.iter().find(|o| o[..16] == ASF_EXTENDED_CONTENT) {
+            let count = le16(obj, 24).unwrap_or(0);
+            let mut at = 26;
+            for _ in 0..count {
+                let Some(name_len) = le16(obj, at) else { break };
+                let Some(name) = obj.get(at + 2..at + 2 + name_len).map(utf16le) else { break };
+                at += 2 + name_len;
+                let (Some(kind), Some(value_len)) = (le16(obj, at), le16(obj, at + 2)) else { break };
+                let Some(value) = obj.get(at + 4..at + 4 + value_len) else { break };
+                at += 4 + value_len;
+                extended.push((name, kind as u16, value.to_vec()));
+            }
+        }
+        // (name, type, value): type 0 is text, 3 a DWORD, as Windows Media Player writes them
+        let text = |name: &str, value: &str| (name.to_string(), 0u16, utf16z(value));
+        let mut ours = Vec::new();
+        ours.extend(tags.album.as_deref().map(|v| text("WM/AlbumTitle", v)));
+        ours.extend(tags.genre.as_deref().map(|v| text("WM/Genre", v)));
+        ours.extend((tags.year > 0).then(|| text("WM/Year", &tags.year.to_string())));
+        ours.extend((tags.track_nr > 0).then(|| ("WM/TrackNumber".to_string(), 3u16, u32::from(tags.track_nr).to_le_bytes().to_vec())));
+        // These, and other names some programs (ffmpeg among them) use for the same fields, would
+        // disagree with the new values; "WM/Track" is the older, 0-based track number
+        let replaced: [(&str, bool); 8] = [
+            ("Title", tags.title.is_some()),
+            ("Author", tags.artist.is_some()),
+            ("WM/AlbumTitle", tags.album.is_some()),
+            ("WM/Genre", tags.genre.is_some()),
+            ("WM/Year", tags.year > 0),
+            ("date", tags.year > 0),
+            ("WM/TrackNumber", tags.track_nr > 0),
+            ("WM/Track", tags.track_nr > 0),
+        ];
+        extended.retain(|(n, _, _)| !replaced.iter().any(|(name, set)| *set && n.eq_ignore_ascii_case(name)));
+        extended.extend(ours);
+        let mut ext_body = u16::try_from(extended.len()).map_err(|_| "it has too many tags".to_string())?.to_le_bytes().to_vec();
+        for (name, kind, value) in &extended {
+            let name = utf16z(name);
+            for n in [name.len(), value.len()] {
+                u16::try_from(n).map_err(|_| "a tag is too long".to_string())?;
+            }
+            ext_body.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            ext_body.extend(name);
+            ext_body.extend_from_slice(&kind.to_le_bytes());
+            ext_body.extend_from_slice(&(value.len() as u16).to_le_bytes());
+            ext_body.extend_from_slice(value);
+        }
+
+        // Put the new objects where the old ones were, or after the others
+        let object = |guid: &[u8; 16], body: &[u8]| {
+            let mut out = guid.to_vec();
+            out.extend_from_slice(&((24 + body.len()) as u64).to_le_bytes());
+            out.extend_from_slice(body);
+            out
+        };
+        for (guid, new) in [
+            (&ASF_CONTENT_DESCRIPTION, object(&ASF_CONTENT_DESCRIPTION, &description)),
+            (&ASF_EXTENDED_CONTENT, object(&ASF_EXTENDED_CONTENT, &ext_body)),
+        ] {
+            match objects.iter().position(|o| o[..16] == *guid) {
+                Some(i) => objects[i] = new,
+                None => objects.push(new),
+            }
+        }
+
+        let new_header_len = 30 + objects.iter().map(Vec::len).sum::<usize>() as u64;
+        // The File Properties object records the whole file's size
+        let new_file_len = file_len - header_len + new_header_len;
+        if let Some(props) = objects.iter_mut().find(|o| o[..16] == ASF_FILE_PROPERTIES && o.len() >= 48) {
+            props[40..48].copy_from_slice(&new_file_len.to_le_bytes());
+        }
+        let mut new_header = start.to_vec();
+        new_header[16..24].copy_from_slice(&new_header_len.to_le_bytes());
+        new_header[24..28].copy_from_slice(&(objects.len() as u32).to_le_bytes());
+        new_header.extend(objects.concat());
+        out.write_all(&new_header).map_err(|e| e.to_string())?;
+        copy_range(src, header_len, file_len - header_len, out)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -537,10 +801,6 @@ mod tests {
         assert_eq!(tags.track_nr, 7);
     }
 
-    fn utf16z(text: &str) -> Vec<u8> {
-        text.encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()).collect()
-    }
-
     fn asf_object(guid: &[u8; 16], body: &[u8]) -> Vec<u8> {
         let mut out = guid.to_vec();
         out.extend_from_slice(&((24 + body.len()) as u64).to_le_bytes());
@@ -603,6 +863,129 @@ mod tests {
                 track_nr: 4,
             }
         );
+    }
+
+    fn temp_file(name: &str, data: &[u8]) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("dj-tag-write-{}-{}", std::process::id(), name));
+        std::fs::write(&path, data).unwrap();
+        path
+    }
+
+    fn new_tags() -> Tags {
+        Tags {
+            title: Some("New Title".into()),
+            artist: Some("Bjørk".into()),
+            album: Some("Album".into()),
+            genre: None,
+            year: 1997,
+            track_nr: 9,
+        }
+    }
+
+    #[test]
+    fn writes_wav_tags_keeping_other_chunks_and_entries() {
+        let wav = crate::protocol::wma::wav_bytes(2, 44100, 16, &vec![0u8; 44100 * 4 * 3]);
+        let mut info = b"INFO".to_vec();
+        info.extend(chunk(b"INAM", b"Old\0"));
+        info.extend(chunk(b"IGNR", b"Rock\0"));
+        info.extend(chunk(b"ICMT", b"keep me\0"));
+        let mut data = wav.clone();
+        data.extend(chunk(b"LIST", &info));
+        // An odd-length chunk of some other kind, after the tags
+        data.extend(chunk(b"junk", b"abc"));
+        let riff_len = (data.len() - 8) as u32;
+        data[4..8].copy_from_slice(&riff_len.to_le_bytes());
+        let path = temp_file("a.wav", &data);
+
+        write_wav_tags(&path, &new_tags()).unwrap();
+        let written = std::fs::read(&path).unwrap();
+        let (secs, tags) = wav_info(&path).unwrap();
+        // Twice gives the same file: the old LIST is replaced, not added to
+        write_wav_tags(&path, &new_tags()).unwrap();
+        let again = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        assert!((secs.unwrap() - 3.0).abs() < 1e-9);
+        assert_eq!(tags, Tags { genre: Some("Rock".into()), ..new_tags() });
+        assert_eq!(u32::from_le_bytes(written[4..8].try_into().unwrap()) as usize, written.len() - 8);
+        assert!(written.windows(7).any(|w| w == b"keep me"));
+        assert!(written.windows(12).any(|w| w == b"junk\x03\0\0\0abc\0"));
+        assert_eq!(written, again);
+    }
+
+    fn asf_file(children: &[Vec<u8>], after: &[u8]) -> Vec<u8> {
+        let body = children.concat();
+        let mut out = ASF_HEADER.to_vec();
+        out.extend_from_slice(&((30 + body.len()) as u64).to_le_bytes());
+        out.extend_from_slice(&(children.len() as u32).to_le_bytes());
+        out.extend_from_slice(&[1, 2]);
+        out.extend(body);
+        out.extend_from_slice(after);
+        out
+    }
+
+    #[test]
+    fn writes_wma_tags_keeping_the_rest_of_the_file() {
+        let mut props = vec![0u8; 40];
+        props.extend_from_slice(&(2_150_000_000u64).to_le_bytes());
+        props.extend_from_slice(&0u64.to_le_bytes());
+        props.extend_from_slice(&3000u64.to_le_bytes());
+        props.extend_from_slice(&[0u8; 20]);
+        let (title, author, copyright) = (utf16z("Old"), utf16z("Old Artist"), utf16z("(c) Band"));
+        let mut desc = Vec::new();
+        for len in [title.len(), author.len(), copyright.len(), 0, 0] {
+            desc.extend_from_slice(&(len as u16).to_le_bytes());
+        }
+        desc.extend([title, author, copyright].concat());
+        let mut ext = 3u16.to_le_bytes().to_vec();
+        for (name, value) in [("WM/Track", 3u32.to_le_bytes().to_vec()), ("WM/Composer", utf16z("Someone")), ("title", utf16z("Old"))] {
+            let name = utf16z(name);
+            ext.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            ext.extend(name);
+            ext.extend_from_slice(&(if value.len() == 4 { 3u16 } else { 0 }).to_le_bytes());
+            ext.extend_from_slice(&(value.len() as u16).to_le_bytes());
+            ext.extend(value);
+        }
+        let audio = b"pretend these are the audio packets".to_vec();
+        let data = asf_file(
+            &[asf_object(&ASF_FILE_PROPERTIES, &props), asf_object(&ASF_CONTENT_DESCRIPTION, &desc), asf_object(&ASF_EXTENDED_CONTENT, &ext)],
+            &audio,
+        );
+        let path = temp_file("a.wma", &data);
+
+        write_wma_tags(&path, &new_tags()).unwrap();
+        let written = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        let (secs, tags) = asf_info(&written);
+        assert!((secs.unwrap() - 212.0).abs() < 1e-9);
+        // WM/Track (0-based 3) is replaced by the track number given
+        assert_eq!(tags, new_tags());
+        assert!(written.ends_with(&audio));
+        // ffmpeg's copy of the title, under another name, is gone
+        let old_title = utf16z("Old");
+        assert!(!written.windows(old_title.len()).any(|w| w == old_title.as_slice()));
+        let copyright = utf16z("(c) Band");
+        let composer = utf16z("Someone");
+        assert!(written.windows(copyright.len()).any(|w| w == copyright.as_slice()));
+        assert!(written.windows(composer.len()).any(|w| w == composer.as_slice()));
+        // The File Properties object (first after the 30-byte header) has the new file size
+        assert_eq!(u64::from_le_bytes(written[30 + 40..30 + 48].try_into().unwrap()), written.len() as u64);
+
+        // A file with no tag objects gets them
+        let bare = temp_file("bare.wma", &asf_file(&[asf_object(&ASF_FILE_PROPERTIES, &props)], &audio));
+        write_wma_tags(&bare, &new_tags()).unwrap();
+        let written = std::fs::read(&bare).unwrap();
+        let _ = std::fs::remove_file(&bare);
+        assert_eq!(asf_info(&written).1, new_tags());
+        assert_eq!(u32::from_le_bytes(written[24..28].try_into().unwrap()), 3);
+
+        // Not a WMA: left alone, with no temporary file behind
+        let not_wma = temp_file("not.wma", b"hello");
+        assert!(write_wma_tags(&not_wma, &new_tags()).is_err());
+        assert_eq!(std::fs::read(&not_wma).unwrap(), b"hello");
+        assert!(!not_wma.with_file_name(format!("{}.tagging", not_wma.file_name().unwrap().to_string_lossy())).exists());
+        let _ = std::fs::remove_file(&not_wma);
     }
 
     #[test]
