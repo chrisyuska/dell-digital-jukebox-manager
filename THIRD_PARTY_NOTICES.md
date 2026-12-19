@@ -59,6 +59,22 @@ player. You may modify libusb and rebuild the app with it from this repository's
 - License: GNU Lesser General Public License version 2.1 or later. Copyright (c) the libusb
   contributors.
 
+## LAME (all platforms)
+
+Compiled into the app (statically linked by the `mp3lame-sys` crate) to convert songs the player
+can't play to MP3. You may modify LAME and rebuild the app with it from this repository's source.
+
+- Source: https://lame.sourceforge.io/ (as packaged in the `mp3lame-sys` 0.2.1 crate)
+- License: GNU Library General Public License version 2 or later. Copyright (c) 1999 Mark Taylor
+  and the LAME developers.
+
+## Symphonia (all platforms)
+
+Compiled into the app to read FLAC, M4A, OGG, AIFF and MP2 songs for converting to MP3.
+
+- Source: https://github.com/pdeljanov/Symphonia (`symphonia` 0.6.1 crates)
+- License: Mozilla Public License 2.0. Copyright (c) the Project Symphonia Developers.
+
 ## Inter (all platforms)
 
 The interface font, bundled through `@fontsource-variable/inter`.
@@ -79,4 +95,5 @@ The app is built with Tauri and other Rust crates and npm packages, listed in
 `src-tauri/Cargo.lock` and `package-lock.json`. They are distributed under their own licenses,
 mostly MIT and/or Apache-2.0.
 
-Full texts of the GPL, LGPL and OFL: https://www.gnu.org/licenses/ and https://openfontlicense.org/
+Full texts of the GPL, LGPL, MPL and OFL: https://www.gnu.org/licenses/,
+https://www.mozilla.org/MPL/2.0/ and https://openfontlicense.org/

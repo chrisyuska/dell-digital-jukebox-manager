@@ -98,6 +98,20 @@ export interface FoundSong {
   title: string;
   artist: string;
   album: string;
+  /** For a song that will be converted to MP3, its format, e.g. "FLAC" */
+  convert_from: string | null;
+  /** Length in seconds, for estimating a converted song's size (0 if unknown) */
+  length_sec: number;
+}
+
+/** MP3 bitrates songs can be converted at, in kbps, and the default (as in convert.rs) */
+export const CONVERT_BITRATES = [128, 192, 256, 320];
+export const DEFAULT_CONVERT_BITRATE = 192;
+
+/** Bytes a picked song will take on the player: a converted song's estimated MP3 size */
+export function songUploadSize(song: { size: number; convert_from: string | null; length_sec: number }, kbps: number): number {
+  if (!song.convert_from || song.length_sec <= 0) return song.size;
+  return Math.floor((song.length_sec * kbps * 1000) / 8);
 }
 
 /** A playlist file (.m3u or .m3u8) found in what was picked */
@@ -124,6 +138,8 @@ export interface UploadStatus {
   running: boolean;
   total: number;
   done: number;
+  /** Whether the current song is being converted to MP3 (rather than sent) */
+  converting: boolean;
   sent: number;
   failed: { title: string; error: string }[];
   current: string | null;

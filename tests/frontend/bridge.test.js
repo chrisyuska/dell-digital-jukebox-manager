@@ -46,7 +46,7 @@ test('every bridge method calls its Rust command with the argument names the com
   await bridge.openFolder('/music/backup');
   await bridge.pickFolder('/music');
   await bridge.scanSongs(['/music/a.mp3', '/music/Album']);
-  await bridge.startUpload(['/music/a.mp3']);
+  await bridge.startUpload(['/music/a.mp3'], 256);
   await bridge.pickSongFiles();
   await bridge.pickSongFolders();
   await bridge.getUploadStatus();
@@ -66,7 +66,7 @@ test('every bridge method calls its Rust command with the argument names the com
   assert.deepEqual(sent('open_folder'), [{ path: '/music/backup' }]);
   assert.deepEqual(sent('pick_folder'), [{ start: null }, { start: '/music' }]);
   assert.deepEqual(sent('scan_songs'), [{ paths: ['/music/a.mp3', '/music/Album'] }]);
-  assert.deepEqual(sent('start_upload'), [{ paths: ['/music/a.mp3'] }]);
+  assert.deepEqual(sent('start_upload'), [{ paths: ['/music/a.mp3'], bitrate: 256 }]);
   for (const cmd of ['get_app_version', 'pick_song_files', 'pick_song_folders', 'get_upload_status', 'get_uploaded_tracks', 'cancel_upload']) {
     assert.deepEqual(sent(cmd), [{}], cmd);
   }

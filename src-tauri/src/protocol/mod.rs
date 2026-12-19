@@ -1,4 +1,5 @@
 pub mod audio_file;
+pub mod convert;
 pub mod dell_dj;
 pub mod backup;
 pub mod driver_detector;

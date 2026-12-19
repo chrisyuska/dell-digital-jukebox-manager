@@ -259,9 +259,14 @@ pub async fn pick_song_files(app: tauri::AppHandle) -> Result<Vec<String>, Strin
         app.dialog()
             .file()
             .set_title("Choose songs or playlists to add to the Dell DJ")
+            // Songs the player plays, songs converted to MP3, and playlists
             .add_filter(
-                "Songs the Dell DJ plays, and playlists",
-                &["mp3", "wma", "wav", "m3u", "m3u8", "MP3", "WMA", "WAV", "M3U", "M3U8"],
+                "Songs and playlists",
+                &[
+                    "mp3", "wma", "wav", "flac", "m4a", "m4b", "aac", "ogg", "oga", "aif", "aiff", "aifc", "mp2", "m3u",
+                    "m3u8", "MP3", "WMA", "WAV", "FLAC", "M4A", "M4B", "AAC", "OGG", "OGA", "AIF", "AIFF", "AIFC", "MP2",
+                    "M3U", "M3U8",
+                ],
             )
             .blocking_pick_files()
             .unwrap_or_default()
@@ -301,8 +306,9 @@ pub async fn scan_songs(paths: Vec<String>) -> Result<ScanResult, String> {
 }
 
 #[tauri::command]
-pub async fn start_upload(paths: Vec<String>) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || upload::start(paths))
+pub async fn start_upload(paths: Vec<String>, bitrate: Option<u16>) -> Result<(), String> {
+    let kbps = crate::protocol::convert::checked_bitrate(bitrate);
+    tokio::task::spawn_blocking(move || upload::start(paths, kbps))
         .await
         .map_err(|e| format!("Task join error: {}", e))?
 }

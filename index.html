@@ -495,7 +495,7 @@
                 <svg class="svg-icon stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> Choose Folders…
               </button>
             </div>
-            <p class="backup-hint">Choose MP3, WMA or WAV songs, M3U playlists, or folders (subfolders included).</p>
+            <p class="backup-hint">Choose songs, M3U playlists, or folders (subfolders included). FLAC, M4A and OGG songs are converted to MP3.</p>
 
             <div class="add-songs-summary">
               <div class="add-songs-heading">
@@ -604,6 +604,20 @@
             <button type="button" class="modal-close" id="btn-close-settings" aria-label="Close">&times;</button>
           </div>
           <div class="modal-body">
+            <section class="settings-section">
+              <h4>Adding songs</h4>
+              <div class="settings-row">
+                <label for="settings-convert-bitrate">Convert FLAC, M4A, OGG and AIFF songs to MP3 at</label>
+                <select id="settings-convert-bitrate" class="fix-tags-select">
+                  <option value="128">128 kbps (smallest)</option>
+                  <option value="192" selected>192 kbps (recommended)</option>
+                  <option value="256">256 kbps</option>
+                  <option value="320">320 kbps (best)</option>
+                </select>
+              </div>
+              <p class="settings-hint">The Dell DJ plays MP3, WMA and WAV. Higher bitrates sound better and take more space: about 1, 1.4, 1.9 or 2.4 MB a minute.</p>
+            </section>
+
             <section class="settings-section">
               <h4>Updates</h4>
               <div class="settings-row">

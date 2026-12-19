@@ -160,8 +160,9 @@ export class BackendBridge {
     return this.call('scan_songs', { paths });
   }
 
-  startUpload(paths: string[]): Promise<void> {
-    return this.call('start_upload', { paths });
+  /** Send songs to the player, converting ones it can't play to MP3 at `bitrate` kbps */
+  startUpload(paths: string[], bitrate: number): Promise<void> {
+    return this.call('start_upload', { paths, bitrate });
   }
 
   getUploadStatus(): Promise<UploadStatus> {

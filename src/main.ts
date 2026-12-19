@@ -26,6 +26,9 @@ import {
   markDuplicateSongs,
   markExistingPlaylists,
   isNewerVersion,
+  songUploadSize,
+  CONVERT_BITRATES,
+  DEFAULT_CONVERT_BITRATE,
   playlistSongKeys,
   trackIdsForSongKeys,
   type BackupStatus,
@@ -113,6 +116,14 @@ async function afterCurrentSong<T>(command: Promise<T>): Promise<T> {
 const LATEST_RELEASE_API = 'https://api.github.com/repos/chrisyuska/dell-digital-jukebox-manager/releases/latest';
 const UPDATE_CHECK_KEY = 'checkForUpdates';
 let appVersion = '';
+
+const CONVERT_BITRATE_KEY = 'convertBitrate';
+
+/** The MP3 bitrate (kbps) songs the player can't play are converted at */
+function convertBitrate(): number {
+  const saved = Number(localStorage.getItem(CONVERT_BITRATE_KEY));
+  return CONVERT_BITRATES.includes(saved) ? saved : DEFAULT_CONVERT_BITRATE;
+}
 
 function updateChecksOn(): boolean {
   return localStorage.getItem(UPDATE_CHECK_KEY) !== 'off';
@@ -213,6 +224,11 @@ function setupAppMenu() {
     settings.querySelector<HTMLElement>('input, button:not(.modal-close)')?.focus();
   });
   document.getElementById('btn-close-settings')?.addEventListener('click', closeSettings);
+  const bitrate = document.getElementById('settings-convert-bitrate') as HTMLSelectElement | null;
+  if (bitrate) {
+    bitrate.value = String(convertBitrate());
+    bitrate.addEventListener('change', () => localStorage.setItem(CONVERT_BITRATE_KEY, bitrate.value));
+  }
   settings?.addEventListener('keydown', e => {
     if (e.key === 'Escape') closeSettings();
   });
@@ -343,7 +359,7 @@ function updateDeviceActivity() {
       ? 'Stopping after this song…'
       : `Adding songs to ${where}… ${Math.min(u.done + 1, u.total).toLocaleString()} of ${u.total.toLocaleString()}`;
     const parts: string[] = [];
-    if (u.current) parts.push(`${u.current} (${u.current_percent}%)`);
+    if (u.current) parts.push(`${u.converting ? 'Converting ' : ''}${u.current} (${u.current_percent}%)`);
     if (u.send_secs > 5 && u.bytes_sent > 0) {
       const rate = u.bytes_sent / u.send_secs;
       parts.push(formatTimeLeft((u.bytes_total - u.bytes_done) / rate));
@@ -368,7 +384,10 @@ function updateDeviceActivity() {
   const fill = document.getElementById('device-activity-progress-fill');
   if (fill && copying && transfer) {
     // Within the song being sent too, so a few big files still show movement
-    const current = transfer === uploadStatus ? transfer.current_bytes * (transfer.current_percent / 100) : 0;
+    // (Converting moves nothing to the player yet)
+    const current = transfer === uploadStatus && !uploadStatus.converting
+      ? transfer.current_bytes * (transfer.current_percent / 100)
+      : 0;
     const pct = transfer.bytes_total > 0 ? ((transfer.bytes_done + current) / transfer.bytes_total) * 100 : 0;
     fill.style.width = `${Math.min(100, pct)}%`;
   }
@@ -1773,7 +1792,9 @@ function renderAddSongs() {
 
   const marked = markDuplicateSongs(pickedSongs, currentTracks);
   const toAdd = songsToAdd();
-  const bytes = toAdd.reduce((sum, s) => sum + s.size, 0);
+  const kbps = convertBitrate();
+  const bytes = toAdd.reduce((sum, s) => sum + songUploadSize(s, kbps), 0);
+  const converting = toAdd.filter(s => s.convert_from).length;
   const duplicates = marked.filter(m => m.duplicate).length;
   const markedPlaylists = markExistingPlaylists(pickedPlaylists, currentPlaylists);
   const playlists = playlistsToAdd();
@@ -1803,7 +1824,10 @@ function renderAddSongs() {
   }).join('');
   const shown = marked.slice(0, ADD_SONGS_LIST_MAX);
   list.innerHTML = playlistItems + shown.map(({ song, duplicate }) => {
-    const tag = duplicate ? (skip ? 'already on the player, skipped' : 'already on the player') : formatBytes(song.size);
+    const size = formatBytes(songUploadSize(song, kbps));
+    const tag = duplicate ? (skip ? 'already on the player, skipped' : 'already on the player')
+      : song.convert_from ? `${song.convert_from} → MP3, about ${size}`
+      : size;
     return `<li class="${duplicate && skip ? 'skipped' : ''}" title="${escapeHtml(song.path)}">
       <span>${escapeHtml(song.artist)} – ${escapeHtml(song.title)}</span>
       <span class="add-songs-tag">${escapeHtml(tag)}</span>
@@ -1815,6 +1839,9 @@ function renderAddSongs() {
   const lines: string[] = [];
   if (duplicates > 0) {
     lines.push(`${plural(duplicates, 'song')} ${duplicates === 1 ? 'is' : 'are'} already on the player${skip ? ' and will be skipped' : ''}.`);
+  }
+  if (converting > 0) {
+    lines.push(`${plural(converting, 'song')} will be converted to MP3 at ${kbps} kbps (change this in Settings).`);
   }
   const playlistsOnPlayer = markedPlaylists.filter(p => p.exists).length;
   if (playlistsOnPlayer > 0) {
@@ -1846,7 +1873,7 @@ function renderAddSongs() {
 
 async function startUpload(paths: string[]) {
   try {
-    await bridge.startUpload(paths);
+    await bridge.startUpload(paths, convertBitrate());
     startUploadPolling();
     return true;
   } catch (err) {

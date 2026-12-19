@@ -20,7 +20,7 @@ less than $20.
 
 - **Browse**: View the player's music by artist, album, playlist, or genre - with search
 - **Playback**: Play the player's songs through the computer's speakers
-- **Manage**: Add MP3, WMA and WAV songs or playlists to your player - or delete them
+- **Manage**: Add songs or playlists to your player - or delete them. FLAC, M4A, OGG and AIFF songs are converted to MP3
 - **Backup**: Back the player's songs and playlists up into organized folders on your computer
 - **Fix titles**: Clean up and edit song titles, artists and albums
 - **Emulator**: Don't have a Dell DJ? Play around with a simulated Dell DJ with demo songs
@@ -73,8 +73,8 @@ Please include logs from **Logs / Diagnostics** in the app's menu in bug reports
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The installers also contain libnjb, libusb-win32, libwdi, libusb and the
-Inter and Jersey 15 fonts, under their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT, see [LICENSE](LICENSE). The installers also contain libnjb, libusb-win32, libwdi, libusb, LAME,
+Symphonia and the Inter and Jersey 15 fonts, under their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 This project isn't affiliated with or endorsed by Dell or Creative Technology. Dell and Dell Digital
 Jukebox are trademarks of Dell Inc.; Creative is a trademark of Creative Technology Ltd.

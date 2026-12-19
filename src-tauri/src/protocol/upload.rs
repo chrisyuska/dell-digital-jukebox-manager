@@ -2,7 +2,8 @@
 //! then send them one at a time on a background thread, with progress for the page to show.
 
 use crate::models::Track;
-use crate::protocol::audio_file::{self, Codec};
+use crate::protocol::audio_file::{self, Codec, Tags};
+use crate::protocol::convert;
 use crate::protocol::dell_dj::{log_debug, DjManager};
 use crate::protocol::njb;
 use crate::protocol::simulator::SIMULATOR;
@@ -22,6 +23,10 @@ pub struct FoundSong {
     pub title: String,
     pub artist: String,
     pub album: String,
+    /// For a song that will be converted to MP3, its format, e.g. "FLAC"
+    pub convert_from: Option<String>,
+    /// Length in seconds, for estimating a converted song's size (0 if unknown)
+    pub length_sec: f64,
 }
 
 /// A playlist file (.m3u or .m3u8) found in what was picked
@@ -39,7 +44,7 @@ pub struct FoundPlaylist {
 pub struct ScanResult {
     pub songs: Vec<FoundSong>,
     pub playlists: Vec<FoundPlaylist>,
-    /// Audio files the player can't play (FLAC, AAC…), and their kinds, e.g. ["FLAC"]
+    /// Audio files that can't be played or converted (Opus, APE…), and their kinds, e.g. ["OPUS"]
     pub other_audio: usize,
     pub other_kinds: Vec<String>,
     /// Files bigger than the player takes (4 GB)
@@ -58,6 +63,8 @@ pub struct UploadStatus {
     pub total: usize,
     /// Songs handled so far: sent + failed
     pub done: usize,
+    /// Whether the current song is being converted to MP3 (rather than sent)
+    pub converting: bool,
     pub sent: usize,
     pub failed: Vec<UploadFailure>,
     /// "Artist – Title" of the song being sent
@@ -137,6 +144,34 @@ pub fn scan(paths: &[String]) -> ScanResult {
         if !seen.insert(path_key(&file)) {
             continue;
         }
+        let other_kind = |file: &Path| file.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_uppercase();
+        if convert::is_convertible(&file) {
+            let Ok(meta) = std::fs::metadata(&file) else { continue };
+            match convert::probe(&file) {
+                Ok(info) if meta.len() > 0 => {
+                    let details = SongDetails::from_tags(&file, info.tags, Codec::Mp3);
+                    result.songs.push(FoundSong {
+                        path: file.display().to_string(),
+                        size: meta.len(),
+                        title: details.title,
+                        artist: details.artist,
+                        album: details.album,
+                        convert_from: Some(other_kind(&file)),
+                        length_sec: info.length_secs.unwrap_or(0.0),
+                    });
+                }
+                // Not audio after all, or nothing in it: listed with the files left out
+                _ => {
+                    log_debug(format!("add songs: can't convert {}", file.display()));
+                    result.other_audio += 1;
+                    let kind = other_kind(&file);
+                    if !result.other_kinds.contains(&kind) {
+                        result.other_kinds.push(kind);
+                    }
+                }
+            }
+            continue;
+        }
         let Some(codec) = Codec::from_path(&file) else {
             if audio_file::is_other_audio(&file) {
                 result.other_audio += 1;
@@ -162,6 +197,8 @@ pub fn scan(paths: &[String]) -> ScanResult {
             title: details.title,
             artist: details.artist,
             album: details.album,
+            convert_from: None,
+            length_sec: 0.0,
         });
     }
 
@@ -355,7 +392,11 @@ pub struct SongDetails {
 
 impl SongDetails {
     pub fn read(path: &Path, codec: Codec) -> SongDetails {
-        let tags = audio_file::read_tags(path, codec);
+        Self::from_tags(path, audio_file::read_tags(path, codec), codec)
+    }
+
+    /// Details from tags already read, with the file's name standing in for a missing title
+    pub fn from_tags(path: &Path, tags: Tags, codec: Codec) -> SongDetails {
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let (name_track, name_title) = split_track_number(&stem);
         SongDetails {
@@ -385,8 +426,22 @@ pub fn split_track_number(stem: &str) -> (u16, String) {
 
 // ---------- Sending ----------
 
-/// Start sending the song files at `paths` on a background thread
-pub fn start(paths: Vec<String>) -> Result<(), String> {
+/// How many bytes a song will take on the player: a converted song's estimated MP3 size
+fn upload_size(path: &Path, kbps: u16) -> u64 {
+    let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if !convert::is_convertible(path) {
+        return file_size;
+    }
+    match convert::probe(path).ok().and_then(|i| i.length_secs) {
+        Some(secs) => convert::estimated_mp3_size(secs, kbps),
+        // Unknown length: the original's size is a safe overestimate for lossless files
+        None => file_size,
+    }
+}
+
+/// Start sending the song files at `paths` on a background thread, converting songs the player
+/// can't play to MP3 at `kbps`
+pub fn start(paths: Vec<String>, kbps: u16) -> Result<(), String> {
     if paths.is_empty() {
         return Err("There are no songs to add.".to_string());
     }
@@ -397,7 +452,7 @@ pub fn start(paths: Vec<String>) -> Result<(), String> {
     if hardware && DjManager::is_device_wedged() {
         return Err(njb::STUCK.to_string());
     }
-    let sizes: Vec<u64> = paths.iter().map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)).collect();
+    let sizes: Vec<u64> = paths.iter().map(|p| upload_size(Path::new(p), kbps)).collect();
     let bytes_total: u64 = sizes.iter().sum();
     let status = DjManager::get_status(false);
     // Free space is only known once the player has reported it
@@ -426,7 +481,7 @@ pub fn start(paths: Vec<String>) -> Result<(), String> {
     CANCEL.store(false, Ordering::SeqCst);
 
     std::thread::spawn(move || {
-        run(paths, sizes, hardware);
+        run(paths, sizes, hardware, kbps);
         if hardware {
             DjManager::storage_changed();
         }
@@ -437,7 +492,7 @@ pub fn start(paths: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
-fn run(paths: Vec<String>, sizes: Vec<u64>, hardware: bool) {
+fn run(paths: Vec<String>, sizes: Vec<u64>, hardware: bool, kbps: u16) {
     log_debug(format!("add songs: sending {} songs to the {}", paths.len(), if hardware { "player" } else { "simulator" }));
     let staging = std::env::temp_dir().join("dell-dj-manager").join("upload");
 
@@ -451,22 +506,21 @@ fn run(paths: Vec<String>, sizes: Vec<u64>, hardware: bool) {
         let path = Path::new(path_text);
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let started = Instant::now();
-        let result = Codec::from_path(path)
-            .ok_or_else(|| "the player only plays MP3, WMA and WAV files".to_string())
-            .and_then(|codec| {
-                let details = SongDetails::read(path, codec);
-                {
-                    let mut status = STATUS.lock().unwrap();
-                    status.current = Some(format!("{} – {}", details.artist, details.title));
-                    status.current_percent = 0;
-                    status.current_bytes = size;
-                }
-                if hardware {
-                    send_to_player(path, &details, &staging)
-                } else {
-                    add_to_simulator(path, &details)
-                }
-            });
+        let result = if convert::is_convertible(path) {
+            convert_and_send(path, size, kbps, hardware, &staging)
+        } else {
+            Codec::from_path(path)
+                .ok_or_else(|| "the player only plays MP3, WMA and WAV files".to_string())
+                .and_then(|codec| {
+                    let details = SongDetails::read(path, codec);
+                    show_current(&details, size, false);
+                    if hardware {
+                        send_to_player(path, &details, &staging)
+                    } else {
+                        add_to_simulator(path, &details)
+                    }
+                })
+        };
 
         match result {
             Ok(track) => {
@@ -514,6 +568,40 @@ fn run(paths: Vec<String>, sizes: Vec<u64>, hardware: bool) {
         status.failed.len(),
         if status.cancelled { " (stopped)" } else { "" }
     ));
+}
+
+/// Show the song being handled, from the start
+fn show_current(details: &SongDetails, size: u64, converting: bool) {
+    let mut status = STATUS.lock().unwrap();
+    status.current = Some(format!("{} – {}", details.artist, details.title));
+    status.current_percent = 0;
+    status.current_bytes = size;
+    status.converting = converting;
+}
+
+/// Convert a song to MP3 in the staging folder, then send that
+fn convert_and_send(path: &Path, size: u64, kbps: u16, hardware: bool, staging: &Path) -> Result<Track, String> {
+    let not_converted = |e: String| format!("couldn't convert it to MP3: {}", e);
+    let info = convert::probe(path).map_err(not_converted)?;
+    let details = SongDetails::from_tags(path, info.tags, Codec::Mp3);
+    show_current(&details, size, true);
+    let folder = staging.join("converted");
+    std::fs::create_dir_all(&folder).map_err(|e| format!("couldn't create a temporary folder: {}", e))?;
+    // Named after the original, as the player keeps each song's file name
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "song".to_string());
+    let mp3 = folder.join(format!("{}.mp3", stem));
+    let result = convert::to_mp3(path, &mp3, kbps, |pct| STATUS.lock().unwrap().current_percent = pct)
+        .map_err(not_converted)
+        .and_then(|()| {
+        show_current(&details, size, false);
+        if hardware {
+            send_to_player(&mp3, &details, staging)
+        } else {
+            add_to_simulator(&mp3, &details)
+        }
+    });
+    let _ = std::fs::remove_file(&mp3);
+    result
 }
 
 /// The track the player will list for a song, once it has its ID
@@ -769,6 +857,63 @@ mod tests {
         assert_eq!(file_url_path("/a%2"), "/a%2");
     }
 
+    /// A second of a 16-bit stereo 44.1 kHz tone as an AIFF file
+    fn aiff_bytes() -> Vec<u8> {
+        let frames = 44_100u32;
+        let mut ssnd = vec![0u8; 8];
+        for i in 0..frames {
+            let v = ((i as f32 * 440.0 * std::f32::consts::TAU / 44_100.0).sin() * 8000.0) as i16;
+            ssnd.extend_from_slice(&v.to_be_bytes());
+            ssnd.extend_from_slice(&v.to_be_bytes());
+        }
+        let mut comm = 2i16.to_be_bytes().to_vec();
+        comm.extend_from_slice(&frames.to_be_bytes());
+        comm.extend_from_slice(&16i16.to_be_bytes());
+        // 44100 as an 80-bit extended float
+        comm.extend_from_slice(&[0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0]);
+        let mut body = b"AIFF".to_vec();
+        for (id, data) in [(b"COMM", comm), (b"SSND", ssnd)] {
+            body.extend_from_slice(id);
+            body.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            body.extend(data);
+        }
+        let mut out = b"FORM".to_vec();
+        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        out.extend(body);
+        out
+    }
+
+    #[test]
+    fn converts_songs_the_player_cant_play() {
+        let _sim = sim_lock();
+        let dir = TempDir::new("convert");
+        let song = dir.0.join("05 - Tone.aiff");
+        std::fs::write(&song, aiff_bytes()).unwrap();
+        std::fs::write(dir.0.join("voice.opus"), b"OggS").unwrap();
+
+        let result = scan(&[dir.0.display().to_string()]);
+        assert_eq!(result.songs.len(), 1);
+        let found = &result.songs[0];
+        assert_eq!((found.title.as_str(), found.convert_from.as_deref()), ("Tone", Some("AIFF")));
+        assert!((found.length_sec - 1.0).abs() < 0.01, "{}", found.length_sec);
+        // Opus can't be converted: it's left out
+        assert_eq!((result.other_audio, result.other_kinds.clone()), (1, vec!["OPUS".to_string()]));
+        assert_eq!(upload_size(&song, 128), 16_000);
+
+        *STATUS.lock().unwrap() = UploadStatus::default();
+        ADDED.lock().unwrap().clear();
+        run(vec![song.display().to_string()], vec![16_000], false, 128);
+        let status = status();
+        assert!(status.failed.is_empty(), "{:?}", status.failed);
+        let added = added_tracks();
+        assert_eq!(added.len(), 1);
+        let track = &added[0];
+        assert_eq!((track.codec.as_str(), track.filename.as_str(), track.track_nr), ("MP3", "05 - Tone.mp3", 5));
+        assert_eq!(track.length_sec, 1);
+        assert!((120..=140).contains(&track.bitrate_kbps), "{}", track.bitrate_kbps);
+        SIMULATOR.lock().unwrap().delete_track(track.id).unwrap();
+    }
+
     #[test]
     fn adds_songs_to_the_simulator() {
         let _sim = sim_lock();
@@ -785,6 +930,7 @@ mod tests {
             vec![good.display().to_string(), bad.display().to_string()],
             vec![39 * 417, 9],
             false,
+            192,
         );
         let added = added_tracks();
         assert_eq!(added.len(), 1);

@@ -27,6 +27,7 @@ import {
   playlistSongKeys,
   trackIdsForSongKeys,
   isNewerVersion,
+  songUploadSize,
 } from '../../dist-test/utils.js';
 
 test('formatDuration formats seconds correctly', () => {
@@ -407,4 +408,12 @@ test('isNewerVersion compares release tags with the running version', () => {
   assert.equal(isNewerVersion('v0.8.0-beta.2', '0.8.0'), false);
   assert.equal(isNewerVersion('nightly', '0.8.0'), false);
   assert.equal(isNewerVersion('v0.9.0', ''), false);
+});
+
+test('songUploadSize estimates converted songs at the chosen bitrate', () => {
+  assert.equal(songUploadSize({ size: 5000, convert_from: null, length_sec: 0 }, 192), 5000);
+  assert.equal(songUploadSize({ size: 30_000_000, convert_from: 'FLAC', length_sec: 60 }, 192), 1_440_000);
+  assert.equal(songUploadSize({ size: 30_000_000, convert_from: 'FLAC', length_sec: 60 }, 320), 2_400_000);
+  // Unknown length: the file's own size
+  assert.equal(songUploadSize({ size: 30_000_000, convert_from: 'FLAC', length_sec: 0 }, 192), 30_000_000);
 });

@@ -26,6 +26,8 @@ tokio = { version = "1", features = ["full"] }
 chrono = { version = "0.4", features = ["serde"] }
 once_cell = "1.19"
 libloading = "0.9.1"
+symphonia = { version = "0.6.1", default-features = false, features = ["flac", "aac", "alac", "vorbis", "pcm", "isomp4", "ogg", "aiff", "mp2", "opt-simd"] }
+mp3lame-encoder = "0.3.0"
 
 # Windows' own media decoder (Media Foundation), for playing WMA songs on the computer
 [target.'cfg(windows)'.dependencies]
