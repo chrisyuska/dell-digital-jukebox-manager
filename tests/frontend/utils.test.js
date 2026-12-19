@@ -28,6 +28,8 @@ import {
   trackIdsForSongKeys,
   isNewerVersion,
   songUploadSize,
+  moveItem,
+  dropIndex,
 } from '../../dist-test/utils.js';
 
 test('formatDuration formats seconds correctly', () => {
@@ -416,4 +418,25 @@ test('songUploadSize estimates converted songs at the chosen bitrate', () => {
   assert.equal(songUploadSize({ size: 30_000_000, convert_from: 'FLAC', length_sec: 60 }, 320), 2_400_000);
   // Unknown length: the file's own size
   assert.equal(songUploadSize({ size: 30_000_000, convert_from: 'FLAC', length_sec: 0 }, 192), 30_000_000);
+});
+
+test('moveItem moves one song within a playlist, leaving the original alone', () => {
+  const songs = ['a', 'b', 'c', 'd'];
+  assert.deepEqual(moveItem(songs, 0, 2), ['b', 'c', 'a', 'd']);
+  assert.deepEqual(moveItem(songs, 3, 0), ['d', 'a', 'b', 'c']);
+  assert.deepEqual(moveItem(songs, 1, 99), ['a', 'c', 'd', 'b']);
+  assert.deepEqual(moveItem(songs, 2, -5), ['c', 'a', 'b', 'd']);
+  assert.deepEqual(moveItem(songs, 9, 0), songs);
+  assert.deepEqual(songs, ['a', 'b', 'c', 'd']);
+});
+
+test('dropIndex turns the drop line into the position moveItem expects', () => {
+  const songs = ['a', 'b', 'c', 'd'];
+  const drop = (from, after) => moveItem(songs, from, dropIndex(from, after));
+  assert.deepEqual(drop(0, 2), ['b', 'c', 'a', 'd']); // a dropped after c
+  assert.deepEqual(drop(0, 3), ['b', 'c', 'd', 'a']); // after the last song
+  assert.deepEqual(drop(3, -1), ['d', 'a', 'b', 'c']); // before the first
+  assert.deepEqual(drop(3, 0), ['a', 'd', 'b', 'c']); // after a
+  assert.deepEqual(drop(1, 0), songs); // just after the song above it: no move
+  assert.deepEqual(drop(1, 1), songs); // after itself: no move
 });

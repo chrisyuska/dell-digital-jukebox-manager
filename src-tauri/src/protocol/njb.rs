@@ -30,6 +30,8 @@ const TYPE_UINT32: u8 = 0x03;
 /// `NJB_PL_END`: add a track at the end of a playlist
 const PL_END: c_uint = 0;
 /// `NJB_PL_CHTRACKS`: a playlist whose track list changed
+/// libnjb's playlist states: renamed, or given a new track list
+const PL_CHNAME: c_int = 2;
 const PL_CHTRACKS: c_int = 3;
 
 #[repr(C)]
@@ -748,6 +750,29 @@ impl Device {
             let id = (*pl).plid;
             (api.playlist_destroy)(pl);
             result.map(|_| id)
+        }
+    }
+
+    /// Rename a playlist in place: unlike changing its tracks, it keeps its ID
+    pub fn rename_playlist(&mut self, playlist_id: u32, name: &str) -> Result<(), String> {
+        let api = self.api;
+        let name = cstring(name)?;
+        unsafe {
+            let pl = (api.playlist_new)();
+            if pl.is_null() {
+                return Err("libnjb couldn't allocate a playlist.".to_string());
+            }
+            let mut result = Ok(());
+            if (api.playlist_set_name)(pl, name.as_ptr()) == -1 {
+                result = Err("libnjb couldn't set the playlist's name.".to_string());
+            }
+            (*pl).plid = playlist_id;
+            (*pl).state = PL_CHNAME;
+            if result.is_ok() && (api.update_playlist)(self.njb(), pl) == -1 {
+                result = Err(self.errors());
+            }
+            (api.playlist_destroy)(pl);
+            result
         }
     }
 

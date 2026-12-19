@@ -2400,3 +2400,79 @@ input[type="text"].fix-new.invalid {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Edit playlist dialog: the songs in order, each with a drag handle and move buttons */
+.edit-playlist-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 4px 0;
+  max-height: min(360px, 45vh);
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-app);
+  font-size: 13px;
+}
+
+.edit-playlist-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border-top: 2px solid transparent;
+  border-bottom: 2px solid transparent;
+}
+
+.edit-playlist-list li:focus-visible {
+  outline: 1px solid var(--accent-primary, #58a6ff);
+  outline-offset: -1px;
+}
+
+.edit-playlist-list li.dragging {
+  opacity: 0.5;
+}
+
+/* Where a dragged song will land */
+.edit-playlist-list li.drop-before {
+  border-top-color: #58a6ff;
+}
+
+.edit-playlist-list li.drop-after {
+  border-bottom-color: #58a6ff;
+}
+
+.edit-playlist-handle {
+  cursor: grab;
+  color: var(--text-muted);
+  touch-action: none;
+  display: flex;
+}
+
+.edit-playlist-list.is-dragging,
+.edit-playlist-list.is-dragging .edit-playlist-handle {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.edit-playlist-pos {
+  width: 2.5em;
+  text-align: right;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.edit-playlist-song {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.edit-playlist-artist {
+  color: var(--text-secondary);
+}
+
+.edit-playlist-list .btn-table-action:disabled {
+  visibility: hidden;
+}

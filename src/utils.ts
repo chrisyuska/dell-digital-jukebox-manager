@@ -602,3 +602,21 @@ export function isNewerVersion(latest: string, current: string): boolean {
   // 1.0.0 comes after 1.0.0-beta
   return b.pre && !a.pre;
 }
+
+/** A copy of `items` with the item at `from` moved to index `to` (both clamped to the list) */
+export function moveItem<T>(items: T[], from: number, to: number): T[] {
+  const out = [...items];
+  if (from < 0 || from >= out.length) return out;
+  const [item] = out.splice(from, 1);
+  out.splice(Math.max(0, Math.min(to, out.length)), 0, item);
+  return out;
+}
+
+/**
+ * Where a song dragged from index `from` lands when dropped on the line after song `after`
+ * (-1: before the first song), counted as moveItem counts: in the list without the song
+ */
+export function dropIndex(from: number, after: number): number {
+  const insertAt = after + 1;
+  return insertAt > from ? insertAt - 1 : insertAt;
+}

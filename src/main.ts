@@ -27,6 +27,8 @@ import {
   markExistingPlaylists,
   isNewerVersion,
   songUploadSize,
+  moveItem,
+  dropIndex,
   CONVERT_BITRATES,
   DEFAULT_CONVERT_BITRATE,
   playlistSongKeys,
@@ -917,6 +919,8 @@ function updateSelectionUi() {
     label.textContent = `${plural(count, 'song')} selected` + (hidden > 0 ? ` (${hidden.toLocaleString()} not shown)` : '');
   }
   const playlist = viewedPlaylist();
+  const editViewed = document.getElementById('btn-edit-viewed-playlist');
+  if (editViewed) editViewed.hidden = !playlist || count > 0;
   const remove = document.getElementById('btn-remove-from-playlist') as HTMLButtonElement | null;
   if (remove) {
     const inPlaylist = playlist ? playlist.track_ids.filter(id => selectedTrackIds.has(id)).length : 0;
@@ -975,6 +979,7 @@ function renderPlaylistsGrid(playlists: Playlist[]) {
       <span>${pl.track_ids.length} Tracks</span>
       <div style="margin-top: 8px; display: flex; justify-content: space-between;">
         <button type="button" class="btn btn-secondary btn-xs" data-action="view" data-id="${pl.id}">View Tracks</button>
+        <button type="button" class="btn btn-secondary btn-xs" data-action="edit" data-id="${pl.id}">Edit</button>
         <button type="button" class="btn btn-secondary btn-xs" style="color: var(--accent-danger);" data-action="delete" data-id="${pl.id}">Delete</button>
       </div>
     </div>
@@ -2610,6 +2615,7 @@ function setupEventListeners() {
     const id = Number(btn?.dataset.id);
     if (!btn || !Number.isFinite(id)) return;
     if (btn.dataset.action === 'view') viewPlaylistTracks(id);
+    else if (btn.dataset.action === 'edit') openEditPlaylistDialog(id);
     else if (btn.dataset.action === 'delete') deletePlaylistPrompt(id);
   });
 
@@ -2792,6 +2798,7 @@ function setupEventListeners() {
 
   setupPlaylistDialog();
   setupAddToPlaylistDialog();
+  setupEditPlaylistDialog();
 
   // Nothing here takes dropped files: stop a drop from opening the file in place of the app
   ['dragover', 'drop'].forEach(type => document.addEventListener(type, e => e.preventDefault()));
@@ -2878,6 +2885,240 @@ async function removeFromViewedPlaylist(trackIds: number[]) {
   const title = currentTracks.find(t => t.id === remove[0])?.title;
   const what = remove.length === 1 && title ? `"${title}"` : plural(remove.length, 'song');
   showToast(`Removed ${what} from "${playlist.name}". ${remove.length === 1 ? 'It stays' : 'They stay'} on the player.`, 'success', 4000);
+}
+
+// ---------- Edit a playlist: rename it, reorder or remove its songs ----------
+/** The playlist being edited and its songs as they stand in the dialog */
+let editingPlaylist: Playlist | null = null;
+let editingTrackIds: number[] = [];
+
+function editPlaylistChanged(): boolean {
+  if (!editingPlaylist) return false;
+  const name = (document.getElementById('edit-playlist-name') as HTMLInputElement | null)?.value.trim() ?? '';
+  return name !== editingPlaylist.name || editingTrackIds.join(',') !== editingPlaylist.track_ids.join(',');
+}
+
+function openEditPlaylistDialog(playlistId: number) {
+  if (tracksLoading) {
+    showToast("Wait for the player's songs to finish loading first.", 'info');
+    return;
+  }
+  const playlist = currentPlaylists.find(p => p.id === playlistId);
+  if (!playlist) return;
+  editingPlaylist = playlist;
+  editingTrackIds = [...playlist.track_ids];
+  const name = document.getElementById('edit-playlist-name') as HTMLInputElement | null;
+  if (name) name.value = playlist.name;
+  renderEditPlaylist();
+  const modal = document.getElementById('edit-playlist-modal');
+  if (modal) modal.style.display = 'flex';
+  name?.focus();
+  name?.select();
+}
+
+async function closeEditPlaylistDialog(askFirst: boolean) {
+  if (askFirst && editPlaylistChanged()) {
+    const discard = await confirmDialog({
+      title: 'Discard changes?',
+      message: `Your changes to "${editingPlaylist?.name}" haven't been saved.`,
+      confirmLabel: 'Discard',
+      cancelLabel: 'Keep editing',
+    });
+    if (!discard) return;
+  }
+  const modal = document.getElementById('edit-playlist-modal');
+  if (modal) modal.style.display = 'none';
+  editingPlaylist = null;
+}
+
+/** Draw the song list; `focusIndex` keeps the keyboard on a song that just moved */
+function renderEditPlaylist(focusIndex?: number) {
+  const list = document.getElementById('edit-playlist-list');
+  const count = document.getElementById('edit-playlist-count');
+  if (!list) return;
+  if (count) count.textContent = plural(editingTrackIds.length, 'song');
+  const byId = new Map(currentTracks.map(t => [t.id, t]));
+  const last = editingTrackIds.length - 1;
+  list.innerHTML = editingTrackIds.map((id, i) => {
+    const t = byId.get(id);
+    const title = t ? t.title : `Unknown song (ID ${id})`;
+    return `<li data-index="${i}" tabindex="0" aria-label="${i + 1}. ${escapeHtml(title)}">
+      <span class="edit-playlist-handle" title="Drag to move">${ICONS.grip}</span>
+      <span class="edit-playlist-pos">${i + 1}</span>
+      <span class="edit-playlist-song">${escapeHtml(title)}${t ? ` <span class="edit-playlist-artist">– ${escapeHtml(t.artist)}</span>` : ''}</span>
+      <button type="button" class="btn-table-action" data-move="up" title="Move up (Alt+Up)" aria-label="Move ${escapeHtml(title)} up" ${i === 0 ? 'disabled' : ''}>${ICONS.up}</button>
+      <button type="button" class="btn-table-action" data-move="down" title="Move down (Alt+Down)" aria-label="Move ${escapeHtml(title)} down" ${i === last ? 'disabled' : ''}>${ICONS.down}</button>
+      <button type="button" class="btn-table-action delete" data-move="remove" title="Remove from this playlist (Delete)" aria-label="Remove ${escapeHtml(title)} from the playlist">${ICONS.close}</button>
+    </li>`;
+  }).join('');
+  if (editingTrackIds.length === 0) {
+    list.innerHTML = '<li><span class="edit-playlist-song edit-playlist-artist">No songs. Saving keeps the playlist, empty.</span></li>';
+  }
+  if (focusIndex !== undefined) {
+    const items = list.querySelectorAll<HTMLElement>('li[data-index]');
+    const item = items[Math.min(focusIndex, items.length - 1)];
+    item?.focus();
+    item?.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function moveEditedSong(from: number, to: number) {
+  if (to < 0 || to >= editingTrackIds.length || from === to) return;
+  editingTrackIds = moveItem(editingTrackIds, from, to);
+  renderEditPlaylist(to);
+}
+
+function removeEditedSong(index: number) {
+  editingTrackIds = editingTrackIds.filter((_, i) => i !== index);
+  renderEditPlaylist(index);
+}
+
+async function saveEditedPlaylist() {
+  const playlist = editingPlaylist;
+  const nameInput = document.getElementById('edit-playlist-name') as HTMLInputElement | null;
+  if (!playlist || !nameInput) return;
+  const name = nameInput.value.trim();
+  if (!name) {
+    showToast('Enter a playlist name.', 'error');
+    nameInput.focus();
+    return;
+  }
+  if (currentPlaylists.some(p => p.id !== playlist.id && p.name === name)) {
+    showToast(`There's already a playlist called "${name}" on the player.`, 'error');
+    nameInput.focus();
+    return;
+  }
+  if (!editPlaylistChanged()) {
+    closeEditPlaylistDialog(false);
+    return;
+  }
+  if (playlistWriteBusy) {
+    showToast('Wait for the last playlist change to finish.', 'info');
+    return;
+  }
+  const save = document.getElementById('edit-playlist-save') as HTMLButtonElement | null;
+  if (save) save.disabled = true;
+  playlistWriteBusy = true;
+  try {
+    const updated = await afterCurrentSong(bridge.editPlaylist(playlist.id, name, editingTrackIds));
+    currentPlaylists = currentPlaylists.map(p => (p.id === playlist.id ? updated : p));
+    // Changing the songs gives the playlist a new ID on the player: follow it
+    if (browseKey === 'playlist' && browseSelection === String(playlist.id)) browseSelection = String(updated.id);
+    closeEditPlaylistDialog(false);
+    renderPlaylistsGrid(currentPlaylists);
+    renderLibraryBrowser();
+    renderTracksTable();
+    showToast(`Saved "${updated.name}".`, 'success', 3000);
+  } catch (err) {
+    showToast(`${err}`, 'error', 8000);
+    // A change that failed partway can leave the player's playlist different: read them again
+    if (isHardwareActive()) await refreshPlaylists();
+  } finally {
+    playlistWriteBusy = false;
+    if (save) save.disabled = false;
+  }
+}
+
+/** Dragging a song by its handle: pointer events rather than HTML drag and drop, which the
+ * app's window takes over on Windows for dropping files */
+function setupEditPlaylistDrag(list: HTMLElement) {
+  let from = -1;
+  let target = -1; // index the song will move to
+  const items = () => [...list.querySelectorAll<HTMLElement>('li[data-index]')];
+  const clearMarks = () => items().forEach(li => li.classList.remove('drop-before', 'drop-after', 'dragging'));
+
+  list.addEventListener('pointerdown', e => {
+    const handle = (e.target as HTMLElement).closest('.edit-playlist-handle');
+    const li = handle?.closest<HTMLElement>('li[data-index]');
+    if (!handle || !li || e.button !== 0) return;
+    e.preventDefault();
+    from = Number(li.dataset.index);
+    target = from;
+    li.classList.add('dragging');
+    list.classList.add('is-dragging');
+    try {
+      list.setPointerCapture(e.pointerId);
+    } catch {
+      // Without capture, moves outside the list just aren't followed
+    }
+  });
+  list.addEventListener('pointermove', e => {
+    if (from < 0) return;
+    // Scroll the list when dragging near its top or bottom edge
+    const box = list.getBoundingClientRect();
+    if (e.clientY < box.top + 24) list.scrollTop -= 12;
+    else if (e.clientY > box.bottom - 24) list.scrollTop += 12;
+    const all = items();
+    let over = all.length - 1;
+    for (let i = 0; i < all.length; i++) {
+      const r = all[i].getBoundingClientRect();
+      if (e.clientY < r.top + r.height / 2) {
+        over = i - 1;
+        break;
+      }
+      over = i;
+    }
+    // The line goes after `over` (or before the first song); the index is as if the song were already lifted out
+    all.forEach(li => li.classList.remove('drop-before', 'drop-after'));
+    if (over < 0) all[0]?.classList.add('drop-before');
+    else all[over]?.classList.add('drop-after');
+    target = dropIndex(from, over);
+  });
+  const finish = (commit: boolean) => {
+    if (from < 0) return;
+    const [a, b] = [from, target];
+    from = -1;
+    list.classList.remove('is-dragging');
+    clearMarks();
+    if (commit && a !== b) moveEditedSong(a, b);
+  };
+  list.addEventListener('pointerup', () => finish(true));
+  list.addEventListener('pointercancel', () => finish(false));
+}
+
+function setupEditPlaylistDialog() {
+  document.getElementById('btn-edit-viewed-playlist')?.addEventListener('click', () => {
+    const playlist = viewedPlaylist();
+    if (playlist) openEditPlaylistDialog(playlist.id);
+  });
+  document.getElementById('edit-playlist-close')?.addEventListener('click', () => closeEditPlaylistDialog(true));
+  document.getElementById('edit-playlist-cancel')?.addEventListener('click', () => closeEditPlaylistDialog(true));
+  document.getElementById('edit-playlist-save')?.addEventListener('click', saveEditedPlaylist);
+  document.getElementById('edit-playlist-name')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') saveEditedPlaylist();
+  });
+  document.getElementById('edit-playlist-modal')?.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.getElementById('confirm-modal')?.style.display !== 'flex') {
+      closeEditPlaylistDialog(true);
+    }
+  });
+
+  const list = document.getElementById('edit-playlist-list');
+  if (!list) return;
+  list.addEventListener('click', e => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-move]');
+    const index = Number(btn?.closest<HTMLElement>('li')?.dataset.index);
+    if (!btn || !Number.isFinite(index)) return;
+    if (btn.dataset.move === 'up') moveEditedSong(index, index - 1);
+    else if (btn.dataset.move === 'down') moveEditedSong(index, index + 1);
+    else if (btn.dataset.move === 'remove') removeEditedSong(index);
+  });
+  // On a focused song: Alt+Up/Down moves it, Up/Down moves between songs, Delete removes it
+  list.addEventListener('keydown', e => {
+    const li = (e.target as HTMLElement).closest<HTMLElement>('li[data-index]');
+    if (!li || e.target !== li) return;
+    const index = Number(li.dataset.index);
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const to = index + (e.key === 'ArrowUp' ? -1 : 1);
+      if (e.altKey) moveEditedSong(index, to);
+      else list.querySelector<HTMLElement>(`li[data-index="${to}"]`)?.focus();
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      removeEditedSong(index);
+    }
+  });
+  setupEditPlaylistDrag(list);
 }
 
 // ---------- Add the ticked songs to a playlist ----------

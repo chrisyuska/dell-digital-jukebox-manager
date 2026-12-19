@@ -64,6 +64,12 @@ export class BackendBridge {
     return this.call('set_playlist_tracks', { id, trackIds });
   }
 
+  /** Rename a playlist and/or set its songs in order; resolves to the playlist, whose ID changes
+   * on the player if its songs did */
+  editPlaylist(id: number, name: string, trackIds: number[]): Promise<Playlist> {
+    return this.call('edit_playlist', { id, name, trackIds });
+  }
+
   deletePlaylist(id: number): Promise<void> {
     return this.call('delete_playlist_by_id', { id });
   }

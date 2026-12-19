@@ -323,6 +323,8 @@
                 <button type="button" class="btn btn-secondary btn-sm" id="btn-remove-from-playlist" hidden>Remove from Playlist</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-selection">Clear</button>
               </div>
+              <!-- Shown while a playlist is in the table and no songs are ticked -->
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-edit-viewed-playlist" hidden>Edit Playlist…</button>
               </div>
 
               <div class="library-layout" id="library-layout">
@@ -414,6 +416,29 @@
             <div class="confirm-actions">
               <button type="button" class="btn btn-secondary" id="playlist-cancel">Cancel</button>
               <button type="button" class="btn btn-primary" id="playlist-create">Create playlist</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Edit a playlist: its name, and its songs in order -->
+      <div class="modal-backdrop" id="edit-playlist-modal" style="display: none;">
+        <div class="modal-card backup-card" role="dialog" aria-modal="true" aria-labelledby="edit-playlist-title">
+          <div class="modal-header">
+            <h3 id="edit-playlist-title">Edit playlist</h3>
+            <button type="button" class="modal-close" id="edit-playlist-close" aria-label="Close">&times;</button>
+          </div>
+          <div class="modal-body">
+            <label for="edit-playlist-name"><strong>Name</strong></label>
+            <input type="text" id="edit-playlist-name" class="input-lg" maxlength="64" spellcheck="false" style="width: 100%; margin: 6px 0 12px;" />
+            <div class="add-songs-heading">
+              <strong id="edit-playlist-count"></strong>
+              <span class="backup-hint">Drag the handles or use the arrows to change the order.</span>
+            </div>
+            <ol class="edit-playlist-list" id="edit-playlist-list" aria-label="Songs in this playlist"></ol>
+            <div class="confirm-actions">
+              <button type="button" class="btn btn-secondary" id="edit-playlist-cancel">Cancel</button>
+              <button type="button" class="btn btn-primary" id="edit-playlist-save">Save</button>
             </div>
           </div>
         </div>

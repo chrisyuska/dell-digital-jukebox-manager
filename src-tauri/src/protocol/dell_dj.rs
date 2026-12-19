@@ -119,6 +119,18 @@ pub const TOOLS_MISSING: &str =
 
 /// What the last connection check found, so changes are logged once instead of on every poll
 static LAST_DEVICE: Lazy<Mutex<Option<Option<FoundDevice>>>> = Lazy::new(|| Mutex::new(None));
+/// A playlist name as the player will hold it (trimmed), or why it can't be one
+fn checked_playlist_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Enter a playlist name.".to_string());
+    }
+    if name.chars().any(char::is_control) {
+        return Err("The playlist name can't contain line breaks or tabs.".to_string());
+    }
+    Ok(name)
+}
+
 /// The last connection-check error logged, so one that repeats on every poll is logged once
 static LAST_CHECK_ERROR: Lazy<Mutex<Option<String>>> = Lazy::new(|| Mutex::new(None));
 
@@ -831,13 +843,7 @@ impl DjManager {
 
     /// Create new playlist
     pub fn create_playlist(name: &str, track_ids: &[u32], force_simulation: bool) -> Result<Playlist, String> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err("Enter a playlist name.".to_string());
-        }
-        if name.chars().any(char::is_control) {
-            return Err("The playlist name can't contain line breaks or tabs.".to_string());
-        }
+        let name = checked_playlist_name(name)?;
         if Self::use_hardware(force_simulation)? {
             // The player lists playlists by name only, so two with one name couldn't be told apart
             if Self::list_playlists(false).iter().any(|p| p.name == name) {
@@ -861,6 +867,54 @@ impl DjManager {
         };
         sim.playlists.push(playlist.clone());
         sim.recalculate_space();
+        Ok(playlist)
+    }
+
+    /// Give a playlist a new name and/or song order. A rename alone keeps the playlist's ID; new
+    /// songs or a new order give it a new ID on the player, as for [`Self::set_playlist_tracks`].
+    pub fn edit_playlist(id: u32, name: &str, track_ids: &[u32], force_simulation: bool) -> Result<Playlist, String> {
+        let name = checked_playlist_name(name)?.to_string();
+        let hardware = Self::use_hardware(force_simulation)?;
+        let playlists = if hardware { HARDWARE_CACHE.lock().unwrap().playlists.clone() } else { Self::list_playlists(true) };
+        let current = playlists
+            .iter()
+            .find(|p| p.id == id)
+            .cloned()
+            .ok_or("That playlist isn't on the player any more. Refresh and try again.")?;
+        // The player lists playlists by name only, so two with one name couldn't be told apart
+        if playlists.iter().any(|p| p.id != id && p.name == name) {
+            return Err(format!("There's already a playlist called \"{}\" on the player.", name));
+        }
+        let same_tracks = current.track_ids == track_ids;
+        if same_tracks && current.name == name {
+            return Ok(current);
+        }
+
+        if !hardware {
+            let mut sim = SIMULATOR.lock().unwrap();
+            let playlist = sim.playlists.iter_mut().find(|p| p.id == id).ok_or("That playlist doesn't exist any more.")?;
+            playlist.name = name;
+            playlist.track_ids = track_ids.to_vec();
+            return Ok(playlist.clone());
+        }
+
+        let new_id = if same_tracks {
+            let name_s = name.clone();
+            njb::run("rename playlist", COMMAND_TIMEOUT, move |device| device.rename_playlist(id, &name_s))
+                .map_err(|e| format!("Couldn't rename the playlist: {}", e))?;
+            id
+        } else {
+            // Deleting and recreating it under the new name does both at once
+            let (name_s, ids) = (name.clone(), track_ids.to_vec());
+            njb::run("update playlist", COMMAND_TIMEOUT, move |device| device.replace_playlist_tracks(id, &name_s, &ids))
+                .map_err(|e| format!("Couldn't change the playlist: {}", e))?
+        };
+        let playlist = Playlist { id: new_id, name, track_ids: track_ids.to_vec() };
+        let mut cache = HARDWARE_CACHE.lock().unwrap();
+        match cache.playlists.iter_mut().find(|p| p.id == id) {
+            Some(cached) => *cached = playlist.clone(),
+            None => cache.playlists.push(playlist.clone()),
+        }
         Ok(playlist)
     }
 
@@ -1140,6 +1194,31 @@ mod tests {
 
         DjManager::delete_playlist(created.id, true).unwrap();
         assert!(DjManager::set_playlist_tracks(created.id, &[1], true).is_err());
+    }
+
+    #[test]
+    fn test_edit_playlist_simulation() {
+        let _sim = sim_lock();
+        let a = DjManager::create_playlist("Road Trip", &[1, 2, 3], true).unwrap();
+        let b = DjManager::create_playlist("Gym", &[4], true).unwrap();
+
+        // Rename only, then reorder and rename together
+        let renamed = DjManager::edit_playlist(a.id, "  Summer Trip ", &[1, 2, 3], true).unwrap();
+        assert_eq!((renamed.id, renamed.name.as_str(), renamed.track_ids.clone()), (a.id, "Summer Trip", vec![1, 2, 3]));
+        let both = DjManager::edit_playlist(a.id, "Trip", &[3, 1, 2], true).unwrap();
+        assert_eq!((both.name.as_str(), both.track_ids.clone()), ("Trip", vec![3, 1, 2]));
+        let listed = DjManager::list_playlists(true);
+        assert_eq!(listed.iter().find(|p| p.id == a.id).unwrap().track_ids, vec![3, 1, 2]);
+
+        // Its own name, in another case, is fine; another playlist's name and a blank one aren't
+        assert_eq!(DjManager::edit_playlist(a.id, "TRIP", &[3, 1, 2], true).unwrap().name, "TRIP");
+        let taken = DjManager::edit_playlist(a.id, "Gym", &[3, 1, 2], true).unwrap_err();
+        assert!(taken.contains("already a playlist called \"Gym\""), "{}", taken);
+        assert!(DjManager::edit_playlist(a.id, "  ", &[1], true).is_err());
+
+        DjManager::delete_playlist(a.id, true).unwrap();
+        DjManager::delete_playlist(b.id, true).unwrap();
+        assert!(DjManager::edit_playlist(a.id, "Gone", &[1], true).is_err());
     }
 
     #[test]
